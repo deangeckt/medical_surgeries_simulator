@@ -197,7 +197,9 @@ input[role='switch']:checked::after { transform: translateX(16px); background: #
   text-transform: uppercase; color: var(--ink-faint);
 }
 .group-name:hover { color: var(--accent); }
-.caret { width: 10px; font-size: 10px; }
+.caret { flex: none; width: 16px; font-size: 18px; line-height: 1; text-align: center; }
+.parts-toggle { display: inline-flex; align-items: center; gap: 5px; }
+.parts-toggle .caret { font-size: 20px; }
 .group-count { font-family: var(--font-text); letter-spacing: 0; font-weight: 500; color: var(--ink-faint); }
 .structure-list { display: grid; gap: 1px; }
 .structure-list li { display: flex; align-items: center; gap: 6px; border-radius: 8px; scroll-margin: 8px; }

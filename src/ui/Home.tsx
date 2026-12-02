@@ -143,9 +143,9 @@ function ProcedureCard({ entry, onPreload }: { entry: CatalogEntry; onPreload: (
           </a>
         </h3>
         <dl className="card-text">
-          <dt>The condition</dt>
+          <dt>{entry.labels.condition}</dt>
           <dd>{entry.condition}</dd>
-          <dt>The operation</dt>
+          <dt>{entry.labels.operation}</dt>
           <dd>{entry.operation}</dd>
         </dl>
         <div className="card-foot">

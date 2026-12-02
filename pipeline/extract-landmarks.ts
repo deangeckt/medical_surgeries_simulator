@@ -5,12 +5,16 @@
  * Method: a structure is cut by parallel planes along a chosen axis; each cut is a closed
  * outline whose area-weighted centroid is a centerline sample.  The radius is that of the
  * circle with the same area as the cut, corrected for the cut being oblique to the vessel.
+ * Tubes that bend too much for parallel cuts (the aortic arch, the branches of the arch, a
+ * coronary artery) are measured with a cutting plane that turns with the tube instead
+ * (lib/trace.ts).
  * All values are anatomical millimetres [left, posterior, up].
  */
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadElements } from './lib/bp3d.ts';
+import { traceTube, type TraceSpec } from './lib/trace.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 type P3 = [number, number, number];
@@ -35,9 +39,25 @@ const TUBES: Record<string, TubeSpec> = {
   descending_aorta: { element: 'FJ1931', axis: 2, from: 1294, to: 1200, step: -6 },
   ascending_aorta: { element: 'FJ3413', axis: 2, from: 1240, to: 1280, step: 4 },
   superior_vena_cava: { element: 'FJ3645', axis: 2, from: 1306, to: 1278, step: -4 },
+  inferior_vena_cava: { element: 'FJ3441', axis: 2, from: 1100, to: 1188, step: 8 },
 };
 
-const elements = loadElements([...new Set(Object.values(TUBES).map((tube) => tube.element))]);
+/** Curved tubes, measured with a turning plane from the given end. */
+const TRACED: Record<string, { element: string } & TraceSpec> = {
+  // From the ascending aorta, over the top, to where the descending aorta takes over.
+  aortic_arch: { element: 'FJ3411', start: [5, -125, 1286], direction: [0.2, 0.5, 1], step: 4, maxPoints: 40 },
+  // The whole descending aorta in the chest, from the arch down to the diaphragm.
+  descending_aorta_whole: { element: 'FJ1931', start: [20, -66, 1292], direction: [0, 0.2, -1], step: 8, maxPoints: 40 },
+  // The three branches of the arch, each from the arch upwards.
+  brachiocephalic_artery: { element: 'FJ3417', start: [11, -112, 1311], direction: [-0.3, 0, 1], step: 4, maxPoints: 20 },
+  left_common_carotid_artery: { element: 'FJ3483', start: [17, -100, 1310], direction: [0, 0, 1], step: 5, maxPoints: 20 },
+  left_subclavian_artery: { element: 'FJ3479', start: [21.7, -91, 1310], direction: [0, 0, 1], step: 5, maxPoints: 30 },
+  // From its opening on the aorta, forwards and then down the groove between the right atrium and ventricle.
+  right_coronary_trunk: { element: 'FJ2723', start: [5, -133.5, 1247.5], direction: [0, -1, 1], step: 3, maxPoints: 80 },
+};
+
+const elements = loadElements([...new Set([...Object.values(TUBES), ...Object.values(TRACED)].map((tube) => tube.element))]);
+
 
 /** Plane cut → list of segments in the two in-plane coordinates. */
 function cut(positions: Float32Array, indices: Uint32Array, axis: number, level: number): Array<[P3, P3]> {
@@ -106,6 +126,25 @@ for (const [name, tube] of Object.entries(TUBES)) {
   });
   output[name] = { points, radii };
   console.log(`\n${name}  (${tube.element})`);
+  points.forEach((point, i) =>
+    console.log(`   [${point.map((value) => value.toFixed(1).padStart(7)).join(',')}]  r ${radii[i]!.toFixed(1)}`),
+  );
+}
+
+for (const [name, spec] of Object.entries(TRACED)) {
+  const element = elements.get(spec.element)!;
+  const traced = traceTube(element.positions, element.indices, spec);
+  // The closed ends of a mesh give ever smaller outlines; they are not part of the tube.
+  const typical = [...traced.radii].sort((a, b) => a - b)[Math.floor(traced.radii.length / 2)]!;
+  let first = 0;
+  let last = traced.radii.length - 1;
+  while (first < last && traced.radii[first]! < 0.75 * typical) first++;
+  while (last > first && traced.radii[last]! < 0.75 * typical) last--;
+  const points = traced.points.slice(first, last + 1).map((p) => [round(p[0]), round(p[1]), round(p[2])] as P3);
+  const radii = traced.radii.slice(first, last + 1).map(round);
+  output[name] = { points, radii };
+  console.log(`
+${name}  (${spec.element}, traced)`);
   points.forEach((point, i) =>
     console.log(`   [${point.map((value) => value.toFixed(1).padStart(7)).join(',')}]  r ${radii[i]!.toFixed(1)}`),
   );

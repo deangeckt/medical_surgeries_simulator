@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { distanceField, type DistanceField } from '../../pipeline/lib/distance.ts';
 import { anatomicalToViewer, MM } from '../regions/thorax/frame.ts';
 import { directionalPush, offsetVessel, radialWarp } from '../viewer/deform/warp.ts';
-import type { Centerline, MutVec3, Vec3 } from '../viewer/geometry/curve.ts';
+import { closestOnPolyline, type Centerline, type MutVec3, type Vec3 } from '../viewer/geometry/curve.ts';
 import type { WarpDef } from '../viewer/types.ts';
 
 export interface RegionMesh {
@@ -16,23 +16,41 @@ export interface RegionMesh {
   /** Viewer space, metres. */
   positions: Float32Array;
   indices: Uint32Array;
+  /** For a structure the model stores in pieces: the ids of the pieces. */
+  pieces?: string[];
 }
 
-const MODEL = fileURLToPath(new URL('../../public/models/thorax.glb', import.meta.url));
+function joined(id: string, a: RegionMesh, b: RegionMesh): RegionMesh {
+  const positions = new Float32Array(a.positions.length + b.positions.length);
+  positions.set(a.positions);
+  positions.set(b.positions, a.positions.length);
+  const indices = new Uint32Array(a.indices.length + b.indices.length);
+  indices.set(a.indices);
+  const offset = a.positions.length / 3;
+  b.indices.forEach((index, i) => (indices[a.indices.length + i] = index + offset));
+  return { id, role: a.role, positions, indices, pieces: [...(a.pieces ?? []), b.id] };
+}
 
-export async function loadRegion(): Promise<Map<string, RegionMesh>> {
-  const document = await new NodeIO().read(MODEL);
+/** Loads a built region model: the chest unless another is named. */
+export async function loadRegion(region = 'thorax'): Promise<Map<string, RegionMesh>> {
+  const document = await new NodeIO().read(fileURLToPath(new URL('../../public/models/' + region + '.glb', import.meta.url)));
   const meshes = new Map<string, RegionMesh>();
   for (const node of document.getRoot().listNodes()) {
     const primitive = node.getMesh()?.listPrimitives()[0];
     if (!primitive) continue;
-    const extras = node.getExtras() as { id: string; role: string };
-    meshes.set(extras.id, {
+    const extras = node.getExtras() as { id: string; role: string; within?: string };
+    const mesh: RegionMesh = {
       id: extras.id,
       role: extras.role,
       positions: primitive.getAttribute('POSITION')!.getArray() as Float32Array,
       indices: Uint32Array.from(primitive.getIndices()!.getArray()!),
-    });
+    };
+    meshes.set(extras.id, mesh);
+    // A piece of a larger structure also counts towards the whole (as in the viewer).
+    if (extras.within) {
+      const whole = meshes.get(extras.within);
+      meshes.set(extras.within, whole ? joined(extras.within, whole, mesh) : { ...mesh, id: extras.within, pieces: [extras.id] });
+    }
   }
   return meshes;
 }
@@ -82,4 +100,25 @@ export function smallestGap(
     smallest = Math.min(smallest, field(point) - vessel.radii[i]!);
   });
   return smallest;
+}
+
+/** Signed distance (mm) from a point to the wall of a drawn vessel; negative = inside it. */
+export const tubeDepth =
+  (tube: Centerline) =>
+  (p: Vec3): number => {
+    const hit = closestOnPolyline(tube.points, p);
+    return hit.distance - tube.radii[hit.index]!;
+  };
+
+/** Signed distance (mm) to the nearest of several surfaces; negative = inside at least one. */
+export const anyOf =
+  (...fields: Array<(p: Vec3) => number>) =>
+  (p: Vec3): number =>
+    Math.min(...fields.map((field) => field(p)));
+
+/** The field of a region mesh by id. */
+export function fieldOf(region: Map<string, RegionMesh>, id: string): (p: Vec3) => number {
+  const mesh = region.get(id);
+  if (!mesh) throw new Error(`The region model has no "${id}"`);
+  return millimetreField(mesh.positions, mesh.indices);
 }

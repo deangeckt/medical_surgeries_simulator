@@ -10,10 +10,10 @@ import { MM } from '../src/regions/thorax/frame.ts';
 import { loadRegion, warped } from '../src/testing/region.ts';
 
 const region = await loadRegion();
-const ids = [...paSling.warp.radial.map((entry) => entry.structure), ...paSling.warp.directional.map((entry) => entry.structure)];
+const ids = [...paSling.warp!.radial.map((entry) => entry.structure), ...paSling.warp!.directional.map((entry) => entry.structure)];
 for (const id of ids) {
   const mesh = region.get(id)!;
-  const moved = warped(mesh, paSling.warp, SLING_CENTERLINE);
+  const moved = warped(mesh, paSling.warp!, SLING_CENTERLINE);
   let largest = 0;
   let count = 0;
   for (let i = 0; i < moved.length; i += 3) {

@@ -1,48 +1,11 @@
 /**
- * The procedure's data hangs together: every reference resolves, every link is one that
- * was checked, and the model file is the body it claims to be, the right way round.
+ * The procedure's data hangs together and its story is told in order.
+ * (What every procedure must satisfy is in ../../procedures.test.ts; the region's own
+ * tables and model are checked in regions/thorax/structures.test.ts.)
  */
-import { beforeAll, describe, expect, it } from 'vitest';
-import { signedVolume } from '../../../../pipeline/lib/mesh.ts';
-import { viewerToAnatomical } from '../../../regions/thorax/frame.ts';
-import { PART_GROUPS, STRUCTURES, STRUCTURE_IDS, type StructureId } from '../../../regions/thorax/structures.ts';
-import { loadRegion, type RegionMesh } from '../../../testing/region.ts';
+import { describe, expect, it } from 'vitest';
+import { STRUCTURE_IDS, type StructureId } from '../../../regions/thorax/structures.ts';
 import { paSling } from '../procedure.ts';
-
-/** Wikipedia targets verified through the MediaWiki API on 2026-12-02. */
-const VERIFIED_WIKIPEDIA = new Set([
-  'https://en.wikipedia.org/wiki/Trachea',
-  'https://en.wikipedia.org/wiki/Bronchus',
-  'https://en.wikipedia.org/wiki/Esophagus',
-  'https://en.wikipedia.org/wiki/Ascending_aorta',
-  'https://en.wikipedia.org/wiki/Aortic_arch',
-  'https://en.wikipedia.org/wiki/Descending_aorta',
-  'https://en.wikipedia.org/wiki/Superior_vena_cava',
-  'https://en.wikipedia.org/wiki/Heart',
-  'https://en.wikipedia.org/wiki/Pulmonary_artery#Pulmonary_trunk',
-  'https://en.wikipedia.org/wiki/Pulmonary_artery#Branches',
-  'https://en.wikipedia.org/wiki/Pulmonary_artery_sling',
-]);
-
-describe('structures', () => {
-  it('each have a name, a description and a verified Wikipedia link', () => {
-    for (const id of STRUCTURE_IDS) {
-      const info = STRUCTURES[id];
-      expect(info.id).toBe(id);
-      expect(info.name.length).toBeGreaterThan(2);
-      expect(info.description.length).toBeGreaterThan(40);
-      expect(VERIFIED_WIKIPEDIA.has(info.wikipedia), `${id}: ${info.wikipedia}`).toBe(true);
-    }
-  });
-});
-
-describe('part groups', () => {
-  it('list every structure exactly once', () => {
-    const listed = PART_GROUPS.flatMap((group) => group.parts);
-    expect([...listed].sort()).toEqual([...STRUCTURE_IDS].sort());
-    expect(new Set(listed).size).toBe(listed.length);
-  });
-});
 
 describe('procedure', () => {
   const ids = new Set<string>(STRUCTURE_IDS);
@@ -55,7 +18,7 @@ describe('procedure', () => {
       expect(step.body.length).toBeGreaterThan(0);
     }
     for (const vessel of paSling.vessels) expect(ids.has(vessel.structure)).toBe(true);
-    for (const entry of [...paSling.warp.radial, ...paSling.warp.directional]) expect(ids.has(entry.structure)).toBe(true);
+    for (const entry of [...paSling.warp!.radial, ...paSling.warp!.directional]) expect(ids.has(entry.structure)).toBe(true);
     for (const source of Object.values(paSling.sources)) expect(source.url).toMatch(/^https:\/\//);
   });
 
@@ -118,45 +81,5 @@ describe('procedure', () => {
 
   it('says plainly that it has not been clinically reviewed', () => {
     expect(paSling.review.status).toBe('unreviewed');
-  });
-});
-
-describe('region model', () => {
-  let region: Map<string, RegionMesh>;
-  beforeAll(async () => {
-    region = await loadRegion();
-  });
-  const centroid = (mesh: RegionMesh): [number, number, number] => {
-    const sum = [0, 0, 0];
-    for (let i = 0; i < mesh.positions.length; i += 3) for (let k = 0; k < 3; k++) sum[k]! += mesh.positions[i + k]!;
-    const count = mesh.positions.length / 3;
-    return viewerToAnatomical([sum[0]! / count, sum[1]! / count, sum[2]! / count]);
-  };
-
-  it('contains every drawn structure, and reference meshes are marked as such', () => {
-    for (const id of STRUCTURE_IDS) {
-      if (STRUCTURES[id].source === 'mesh') expect(region.get(id), id).toBeDefined();
-    }
-    for (const mesh of region.values()) {
-      if (mesh.id.startsWith('ref_')) expect(mesh.role).toBe('reference');
-    }
-  });
-
-  it('has outward-facing surfaces (not turned inside out)', () => {
-    for (const mesh of region.values()) expect(signedVolume(mesh), mesh.id).toBeGreaterThan(0);
-  });
-
-  it('is the right way round: left is left, front is front, up is up', () => {
-    const at = (id: string) => centroid(region.get(id)!);
-    // Left/right, from three independent pairs.
-    expect(at('left_lung_airways')[0]).toBeGreaterThan(at('right_lung_airways')[0] + 40);
-    expect(at('superior_vena_cava')[0]).toBeLessThan(at('trachea')[0]); // the vena cava is on the right
-    expect(at('descending_aorta')[0]).toBeGreaterThan(at('trachea')[0]); // the descending aorta on the left
-    expect(at('heart')[0]).toBeGreaterThan(at('trachea')[0]); // the heart lies mostly to the left
-    // Front/back: heart in front of esophagus, which is behind the trachea.
-    expect(at('heart')[1]).toBeLessThan(at('esophagus')[1] - 20);
-    expect(at('ref_pulmonary_trunk')[1]).toBeLessThan(at('descending_aorta')[1] - 40);
-    // Up/down: the trachea is above the heart.
-    expect(at('trachea')[2]).toBeGreaterThan(at('heart')[2] + 60);
   });
 });

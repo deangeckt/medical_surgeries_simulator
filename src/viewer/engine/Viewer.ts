@@ -7,6 +7,7 @@ import CameraControls from 'camera-controls';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { anatomicalToViewer, MM } from '../../regions/thorax/frame.ts';
 import { normalPatch, updateNormals, type NormalPatch } from '../deform/normals.ts';
@@ -30,6 +31,7 @@ export interface ViewerColors {
   lumen: string;
   suture: string;
   patch: string;
+  device: string;
 }
 
 export interface Orientation {
@@ -100,6 +102,9 @@ const toViewerLine = (line: Centerline): Centerline => ({
   points: line.points.map((p) => anatomicalToViewer(p) as MutVec3),
   radii: line.radii.map((r) => r * MM),
 });
+
+/** Render order of things that must stay readable inside see-through layers (which use 2). */
+const OVER_SEE_THROUGH = 4;
 
 /** Sets how see-through a material is; it stops hiding what is behind it below `solidFrom`. */
 function fade(material: THREE.Material, opacity: number, solidFrom: number): void {
@@ -361,6 +366,11 @@ export class Viewer<Id extends string> {
       mesh.visible = false;
       mesh.frustumCulled = false;
       mesh.userData.vessel = def.key;
+      if (def.instrument) {
+        // Drawn after the see-through layers (which leave no trace in the depth buffer).
+        wall.transparent = true;
+        mesh.renderOrder = OVER_SEE_THROUGH;
+      }
       this.scene.add(mesh);
       this.vessels.push({ def, tube, mesh, wall, lumen, built: false });
     }
@@ -373,7 +383,20 @@ export class Viewer<Id extends string> {
       const radius = def.radiusMm * MM;
       const thread = new THREE.MeshStandardMaterial({ color: this.colors.suture, roughness: 0.8, transparent: true });
       materials.push(thread);
-      if (def.kind === 'opening') {
+      if (def.kind === 'plug') {
+        // A closure device: a short body along the vessel with a wider flat rim at the far end.
+        const metal = new THREE.MeshStandardMaterial({ color: this.colors.device, metalness: 0.55, roughness: 0.38, transparent: true });
+        materials.push(metal);
+        const length = (def.lengthMm ?? def.radiusMm * 2) * MM;
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.8, length, 28, 1), metal);
+        body.rotation.x = Math.PI / 2;
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.55, radius * 1.55, radius * 0.22, 32, 1), metal);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.z = length / 2;
+        body.renderOrder = OVER_SEE_THROUGH;
+        rim.renderOrder = OVER_SEE_THROUGH;
+        group.add(body, rim);
+      } else if (def.kind === 'opening') {
         const hole = new THREE.MeshBasicMaterial({ color: this.colors.lumen, transparent: true });
         materials.push(hole);
         group.add(new THREE.Mesh(new THREE.CircleGeometry(radius * 0.82, 32), hole));
@@ -405,7 +428,7 @@ export class Viewer<Id extends string> {
         def.position[2] + def.normal[2],
       ]);
       const normal = new THREE.Vector3(n[0] - p[0], n[1] - p[1], n[2] - p[2]).normalize();
-      group.position.set(p[0], p[1], p[2]).addScaledVector(normal, def.kind === 'suture-ring' ? 0 : 0.0006);
+      group.position.set(p[0], p[1], p[2]).addScaledVector(normal, def.kind === 'suture-ring' || def.kind === 'plug' ? 0 : 0.0006);
       group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
       group.visible = false;
       this.scene.add(group);
@@ -484,11 +507,32 @@ export class Viewer<Id extends string> {
       gltf.scene.traverse((object) => {
         if (object instanceof THREE.Mesh) meshes.push(object);
       });
+      // The procedure shows only the structures it lists, and what it draws itself (a vessel)
+      // takes the place of the region's mesh of the same structure.
+      const listed = new Set<string>(this.procedure.structures);
+      const drawnByProcedure = new Set<string>(this.procedure.vessels.map((vessel) => vessel.structure));
+      const extrasOf = (mesh: THREE.Mesh) =>
+        (mesh.userData.id ? mesh.userData : (mesh.parent?.userData ?? {})) as { id?: string; role?: string; within?: string };
+      // A structure the model stores in pieces: a procedure that lists the whole, and not
+      // the pieces, gets them joined into one part.
+      const pieces = new Map<string, THREE.Mesh[]>();
       for (const mesh of meshes) {
-        const extras = (mesh.userData.id ? mesh.userData : (mesh.parent?.userData ?? {})) as {
-          id?: string;
-          role?: string;
-        };
+        const { id, within } = extrasOf(mesh);
+        if (within && listed.has(within) && !(id && listed.has(id))) pieces.set(within, [...(pieces.get(within) ?? []), mesh]);
+      }
+      const wholes: THREE.Mesh[] = [];
+      for (const [id, parts] of pieces) {
+        const whole = new THREE.Mesh(mergeGeometries(parts.map((part) => part.geometry)));
+        whole.userData = { id, role: extrasOf(parts[0]!).role };
+        for (const part of parts) {
+          part.removeFromParent();
+          part.geometry.dispose();
+        }
+        wholes.push(whole);
+      }
+      const joinedPieces = new Set([...pieces.values()].flat());
+      for (const mesh of [...meshes.filter((mesh) => !joinedPieces.has(mesh)), ...wholes]) {
+        const extras = extrasOf(mesh);
         const id = (extras.id ?? mesh.name) as Id;
         mesh.removeFromParent();
         mesh.matrixAutoUpdate = false;
@@ -500,7 +544,7 @@ export class Viewer<Id extends string> {
           continue;
         }
         const style = this.styles[id];
-        if (!style) continue;
+        if (!style || !listed.has(id) || drawnByProcedure.has(id)) continue;
         const material = this.makeMaterial(style.color);
         mesh.material = material;
         mesh.userData.structure = id;
@@ -566,6 +610,7 @@ export class Viewer<Id extends string> {
   /** Works out, once, which vertices can ever be pushed, and the indentation to remember. */
   private prepareDeformables(): void {
     const warp = this.procedure.warp;
+    if (!warp) return;
     const envelope = warp.envelope.map(toViewerLine);
     const reach = warp.influenceMm * MM;
     const box = new THREE.Box3();
@@ -624,7 +669,7 @@ export class Viewer<Id extends string> {
 
   /** Writes the pushed positions into `out` and returns the largest push. */
   private displace(deformable: Deformable, vessel: Centerline, out: Float32Array): number {
-    const warp = this.procedure.warp;
+    const warp = this.procedure.warp!;
     if (deformable.mode === 'radial') {
       return radialWarp(
         deformable.rest,
@@ -662,7 +707,8 @@ export class Viewer<Id extends string> {
         vessel.tube.update(toViewerLine(line));
         vessel.built = true;
       }
-      for (const material of [vessel.wall, vessel.lumen]) fade(material, opacity, 0.5);
+      if (vessel.def.instrument) vessel.wall.opacity = opacity;
+      else for (const material of [vessel.wall, vessel.lumen]) fade(material, opacity, 0.5);
     }
     for (const marker of this.markers) {
       const amount = marker.def.structure && this.hidden.has(marker.def.structure) ? 0 : marker.def.amount(state);
@@ -676,6 +722,7 @@ export class Viewer<Id extends string> {
 
   private applyWarp(state: SceneState<Id>): void {
     const warp = this.procedure.warp;
+    if (!warp) return;
     const strength = warp.strength(state);
     const residualStrength = warp.residualStrength(state);
     const grow = state.extra.grow ?? 1;

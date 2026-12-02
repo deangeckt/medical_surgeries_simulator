@@ -1,8 +1,14 @@
 import CameraControls from 'camera-controls';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { bronchoscopy } from '../../procedures/bronchoscopy/procedure.ts';
+import { cardiacCath } from '../../procedures/cardiac-cath/procedure.ts';
+import { coarctation } from '../../procedures/coarctation/procedure.ts';
+import { coronaryBypass } from '../../procedures/coronary-bypass/procedure.ts';
+import { lobectomy } from '../../procedures/lobectomy/procedure.ts';
 import { paSling } from '../../procedures/pa-sling/procedure.ts';
-import type { Pose } from '../types.ts';
+import { pdaClosure } from '../../procedures/pda-closure/procedure.ts';
+import type { Pose, ProcedureDefinition } from '../types.ts';
 import { moveCamera } from './cameraFollow.ts';
 
 // The controls keep a DOMRect for pointer input, which is not used here; Node has none.
@@ -41,8 +47,8 @@ const direction = (pose: Pose) =>
  * the camera settle.  Reports, in degrees, the furthest the real camera strays from the
  * scripted view, and how far round the model the real and the scripted camera each travel.
  */
-function play(fromU: number, toU: number, durationMs: number) {
-  const { camera, controls } = rig(paSling.evaluate(fromU).camera);
+function play(fromU: number, toU: number, durationMs: number, procedure: Pick<ProcedureDefinition, 'evaluate'> = paSling) {
+  const { camera, controls } = rig(procedure.evaluate(fromU).camera);
   const frames = Math.ceil(durationMs / 1000 / FRAME);
   const settle = Math.ceil(1 / FRAME);
   const seenFrom = new THREE.Vector3();
@@ -53,7 +59,7 @@ function play(fromU: number, toU: number, durationMs: number) {
   let travelled = 0;
   let scriptedTravel = 0;
   for (let frame = 0; frame <= frames + settle; frame++) {
-    const scripted = paSling.evaluate(fromU + (toU - fromU) * Math.min(1, frame / frames)).camera;
+    const scripted = procedure.evaluate(fromU + (toU - fromU) * Math.min(1, frame / frames)).camera;
     const scriptedFrom = direction(scripted);
     moveCamera(controls, scripted, true);
     controls.update(FRAME);
@@ -126,4 +132,17 @@ describe('following the walkthrough camera', () => {
     expect(travelled).toBeGreaterThan(15);
     expect(travelled).toBeLessThan(25);
   });
+});
+
+// The other walkthroughs use the same camera: every step transition of each is played too.
+describe.each([cardiacCath, pdaClosure, coarctation, coronaryBypass, bronchoscopy, lobectomy])('following the camera of $id', (procedure) => {
+  for (let index = 1; index < procedure.steps.length; index++) {
+    it(`stays on the scripted path playing step ${index} → ${index + 1}, and gliding back`, () => {
+      const forwards = play(index - 1, index, procedure.steps[index]!.duration, procedure);
+      expect(forwards.furthestOff).toBeLessThan(15);
+      expect(forwards.travelled).toBeLessThan(forwards.scriptedTravel + 3);
+      const back = play(index, index - 1, 900, procedure);
+      expect(back.travelled).toBeLessThan(back.scriptedTravel + 3);
+    });
+  }
 });

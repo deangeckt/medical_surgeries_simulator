@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { PART_GROUPS, STRUCTURES, STRUCTURE_IDS } from '../regions/thorax/structures.ts';
+import type { Parts } from '../regions/parts.ts';
 import { set, store, useApp } from '../state/store.ts';
 import type { Vec3 } from '../viewer/geometry/curve.ts';
 
 interface Props {
+  /** The structures this procedure shows. */
+  parts: Parts;
+  /** The parts that are switched off when the walkthrough opens. */
+  offAtStart: readonly string[];
   onView: (direction: Vec3) => void;
   onResetView: () => void;
   onFocusStructure: (id: string | null) => void;
@@ -40,7 +44,7 @@ function Switch({ label, hint, checked, onChange }: { label: string; hint: strin
   );
 }
 
-export function Controls({ onView, onResetView, onFocusStructure }: Props) {
+export function Controls({ parts, offAtStart, onView, onResetView, onFocusStructure }: Props) {
   const hoverEnabled = useApp((state) => state.hoverEnabled);
   const hidden = useApp((state) => state.hidden);
   const userCamera = useApp((state) => state.userCamera);
@@ -49,8 +53,12 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
   const optionsOpen = useApp((state) => state.optionsOpen);
   const pinnedId = useApp((state) => state.pinned?.id ?? null);
   const hoverId = useApp((state) => state.hover?.id ?? null);
-  // The faint lung branches are background; their group starts folded to keep the list short.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set(['lungs']));
+  // A group starts folded, to keep the list short, if nothing in it is needed at first:
+  // every part is switched off or is faint surroundings.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
+    const off = new Set(offAtStart);
+    return new Set(parts.groups.filter((group) => group.parts.every((id) => off.has(id) || parts.info[id]!.context)).map((group) => group.id));
+  });
   const rows = useRef(new Map<string, HTMLLIElement>());
   const hiddenSet = new Set(hidden);
 
@@ -58,12 +66,12 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
   // opened and the row scrolled to, so it can be found (and switched off) without searching.
   useEffect(() => {
     if (!pinnedId) return;
-    const group = PART_GROUPS.find((entry) => (entry.parts as string[]).includes(pinnedId));
+    const group = parts.groups.find((entry) => (entry.parts as string[]).includes(pinnedId));
     if (!store.getState().listOpen) set({ listOpen: true });
     if (group) setCollapsed((current) => (current.has(group.id) ? new Set([...current].filter((id) => id !== group.id)) : current));
     const frame = requestAnimationFrame(() => rows.current.get(pinnedId)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     return () => cancelAnimationFrame(frame);
-  }, [pinnedId]);
+  }, [pinnedId, parts]);
 
   return (
     <aside id="view-options" className={`card controls${optionsOpen ? ' open' : ''}`} aria-label="View options">
@@ -116,17 +124,20 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
       )}
 
       <div className="parts-head">
-        <button type="button" className="text-button" aria-expanded={listOpen} onClick={() => set({ listOpen: !listOpen })}>
-          {listOpen ? 'Parts ▾' : 'Parts ▸'}
+        <button type="button" className="text-button parts-toggle" aria-expanded={listOpen} onClick={() => set({ listOpen: !listOpen })}>
+          Parts
+          <span className="caret" aria-hidden="true">
+            {listOpen ? '▾' : '▸'}
+          </span>
         </button>
         {hidden.length > 0 && (
-          <button type="button" className="text-button" onClick={() => setVisible(STRUCTURE_IDS, true)}>
+          <button type="button" className="text-button" onClick={() => setVisible(parts.ids, true)}>
             Show all ({hidden.length} hidden)
           </button>
         )}
       </div>
       {listOpen &&
-        PART_GROUPS.map((group) => {
+        parts.groups.map((group) => {
           const shownCount = group.parts.filter((id) => !hiddenSet.has(id)).length;
           const open = !collapsed.has(group.id);
           return (
@@ -191,15 +202,15 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
                           onMouseLeave={() => onFocusStructure(null)}
                           onClick={() => set({ pinned: { id, x: -1, y: -1 }, hover: null })}
                         >
-                          <span className="swatch" style={{ background: STRUCTURES[id].color }} aria-hidden="true" />
-                          {STRUCTURES[id].name}
+                          <span className="swatch" style={{ background: parts.info[id]!.color }} aria-hidden="true" />
+                          {parts.info[id]!.name}
                         </button>
                         <input
                           type="checkbox"
                           role="switch"
                           className="part-switch"
                           checked={shown}
-                          aria-label={`Show ${STRUCTURES[id].name}`}
+                          aria-label={`Show ${parts.info[id]!.name}`}
                           title={shown ? 'Hide this part' : 'Show this part'}
                           onChange={(event) => setVisible([id], event.target.checked)}
                         />

@@ -5,7 +5,7 @@ Interactive 3D explanations of surgical procedures, for people without medical t
 
 
 
-> **Educational illustration, not medical advice.** The anatomy is a generic adult body, the abnormal artery is drawn from published descriptions, and the model has **not been reviewed by a clinician**. See [`docs/medical-accuracy.md`](docs/medical-accuracy.md).
+> **Educational illustration, not medical advice.** The anatomy is a generic adult body, each condition and repair is drawn from published descriptions, and none of it has been **reviewed by a clinician**. See [`docs/medical-accuracy.md`](docs/medical-accuracy.md).
 
 
 https://github.com/user-attachments/assets/3e39b087-62b6-4574-8de0-6a0d55547499

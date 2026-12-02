@@ -101,6 +101,39 @@ export const STEP_COPY: Record<string, StepCopy> = {
   },
 };
 
+/** What the parts list says about a structure in this walkthrough, where the sling changes the story. */
+export const STRUCTURE_NOTES = {
+  trachea: {
+    description:
+      'The tube that carries air from the throat down into the chest. Hoops of cartilage hold it open. In a pulmonary artery sling, an artery presses on its back wall just above where it divides.',
+  },
+  right_main_bronchus: {
+    description:
+      'The airway branch that carries air into the right lung. It is wider and steeper than the left one. The sling artery hooks over it on its way behind the windpipe.',
+  },
+  esophagus: {
+    description:
+      'The tube that carries swallowed food to the stomach. It runs directly behind the windpipe. A sling artery squeezes between the two.',
+  },
+  aortic_arch: {
+    description:
+      'The curve at the top of the aorta, where it turns from heading up to heading down. It passes to the left of the windpipe and over the left main bronchus. Its branches to the head and arms are not drawn.',
+  },
+  left_pulmonary_artery: {
+    description:
+      'The branch that carries blood to the left lung. Normally it comes straight off the pulmonary trunk. In a pulmonary artery sling it starts from the right pulmonary artery instead and loops behind the windpipe to reach the left lung.',
+    wikipedia: 'https://en.wikipedia.org/wiki/Pulmonary_artery_sling',
+  },
+} as const;
+
+/** Points about this picture listed under "How far to trust it" in the About panel. */
+export const ABOUT_TRUST: Array<{ title: string; text: string }> = [
+  {
+    title: 'The abnormal artery is drawn, not scanned',
+    text: 'Its course follows published descriptions of the condition. It is drawn narrower where it passes behind the windpipe, because an adult chest has no spare room there.',
+  },
+];
+
 /** The one-paragraph statement of what this is, shown at the top of the About panel. */
 export const DISCLAIMER =
   'This is an educational illustration on generic, adult-derived anatomy. It shows how the structures relate to one another, not a child’s proportions. It is not a picture of any one child and it is not medical advice. Your surgeon may do parts of the operation differently.';

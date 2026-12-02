@@ -5,9 +5,10 @@
  * with the vessel radius at that point.
  *
  * WHERE THE NUMBERS COME FROM
- * - `TRUNK_AND_RIGHT` and `NORMAL_LEFT` follow the centerlines measured from the BodyParts3D
- *   pulmonary trunk, right and left pulmonary artery meshes (pipeline/extract-landmarks.ts →
- *   regions/thorax/landmarks.generated.json).  They are the normal anatomy of the model body.
+ * - `TRUNK_AND_RIGHT` and `NORMAL_LEFT` are the normal anatomy of the model body, shared with
+ *   the other procedures of the chest (regions/thorax/vessels.ts).  They follow the
+ *   centerlines measured from the BodyParts3D pulmonary trunk, right and left pulmonary
+ *   artery meshes (pipeline/extract-landmarks.ts → regions/thorax/landmarks.generated.json).
  * - `SLING_LEFT` is authored.  It encodes the textbook course of an anomalous left pulmonary
  *   artery (Newman & Cho 2010): origin from the posterior wall of the right pulmonary artery
  *   to the right of the trachea, over the right main bronchus, leftward between trachea and
@@ -20,37 +21,12 @@
  *   and esophagus are shown pushed aside by it (viewer/deform).
  * - All left-artery lines start at the same fixed point in the left lung hilum.
  */
+import { LEFT_HILUM, NORMAL_LEFT, TRUNK_AND_RIGHT } from '../../regions/thorax/vessels.ts';
 import type { ControlPoint } from '../../viewer/geometry/curve.ts';
 
+export { NORMAL_LEFT, TRUNK_AND_RIGHT };
+
 const cp = (left: number, posterior: number, up: number, r: number): ControlPoint => ({ p: [left, posterior, up], r });
-
-/** Pulmonary trunk continuing into the right pulmonary artery, drawn as one vessel. */
-export const TRUNK_AND_RIGHT: ControlPoint[] = [
-  cp(33, -144, 1254, 12), // inside the right ventricle outflow tract
-  cp(28, -140, 1266, 13.5),
-  cp(28, -132, 1276, 13.8),
-  cp(26, -121, 1283.5, 12.5), // top of the trunk, turning backwards and to the right
-  cp(19, -109, 1282.5, 11.2),
-  cp(8, -100, 1278.4, 10.8),
-  cp(-7, -95, 1273.3, 10.5), // crossing the midline in front of and below the carina
-  cp(-22, -94.4, 1268.8, 9.2),
-  cp(-34, -89.9, 1263.9, 8.5),
-  cp(-43, -84.2, 1255.6, 7.7),
-  cp(-52, -74.9, 1240.8, 7.3), // right lung hilum
-];
-
-/** Fixed end of every left pulmonary artery line: inside the left lung hilum. */
-const LEFT_HILUM: ControlPoint[] = [cp(68, -64.8, 1243.4, 5.6), cp(62, -66.5, 1253.9, 6.2), cp(56, -69.4, 1263.3, 6.6)];
-
-/** Normal left pulmonary artery, hilum → trunk.  Shown as a faint comparison only. */
-export const NORMAL_LEFT: ControlPoint[] = [
-  ...LEFT_HILUM,
-  cp(50, -74.4, 1270.2, 7.6),
-  cp(44, -83, 1276, 8),
-  cp(40, -95, 1279, 8.3),
-  cp(34, -110, 1281, 8.5),
-  cp(27, -124, 1281, 8.5), // inside the trunk
-];
 
 /** Anomalous (sling) left pulmonary artery, hilum → origin on the right pulmonary artery. */
 export const SLING_LEFT: ControlPoint[] = [

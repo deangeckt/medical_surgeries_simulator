@@ -320,3 +320,39 @@ export function minBendRadius(points: readonly Vec3[]): number {
   }
   return minimum;
 }
+
+/** The first `lengthMm` of a centerline, measured along it from its first point. */
+export function head(line: Centerline, lengthMm: number): Centerline {
+  const points: MutVec3[] = [[...line.points[0]!] as MutVec3];
+  const radii: number[] = [line.radii[0]!];
+  let travelled = 0;
+  for (let i = 1; i < line.points.length; i++) {
+    const step = distance(line.points[i - 1]!, line.points[i]!);
+    if (travelled + step >= lengthMm) {
+      const t = step > 1e-9 ? (lengthMm - travelled) / step : 0;
+      points.push(lerp(line.points[i - 1]!, line.points[i]!, t));
+      radii.push(line.radii[i - 1]! + (line.radii[i]! - line.radii[i - 1]!) * t);
+      return { points, radii };
+    }
+    travelled += step;
+    points.push([...line.points[i]!] as MutVec3);
+    radii.push(line.radii[i]!);
+  }
+  return { points, radii };
+}
+
+/** The same centerline walked from its last point to its first. */
+export function reversed(line: Centerline): Centerline {
+  return { points: [...line.points].reverse(), radii: [...line.radii].reverse() };
+}
+
+/**
+ * Something fed in from the first point of `route` (a catheter, a vessel being traced in):
+ * the part of the route it covers once `fraction` (0…1) of the way along, as `rings`
+ * samples, or null before there is anything to draw.
+ */
+export function advanced(route: Centerline, fraction: number, rings: number): Centerline | null {
+  const reach = polylineLength(route.points) * Math.min(1, Math.max(0, fraction));
+  if (reach < 0.5) return null;
+  return resample(head(route, reach), rings);
+}

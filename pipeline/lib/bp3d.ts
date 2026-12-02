@@ -17,6 +17,15 @@ export const CACHE_DIR = join(ROOT, '.cache', 'bp3d');
  */
 export const ZIP_NAMES = ['partof_BP3D_4.0_obj_99.zip', 'isa_BP3D_4.0_obj_99.zip'] as const;
 export const ELEMENT_PARTS = 'partof_element_parts.txt';
+/**
+ * BodyParts3D 3.0 (2011), the same body one release earlier.  It is read only for what 4.0
+ * left out: the lobes of the lungs as solid shapes.  Its files are named by concept
+ * (FMA7333.obj) and carry no header fields; names come from its parts list.
+ */
+export const ZIP_3_0 = 'BodyParts3D_3.0_obj_99.zip';
+export const PARTS_LIST_3_0 = 'BodyParts3D_3.0_parts_list_e.txt';
+/** How an element of the 3.0 release is written in a manifest and in the element lists. */
+export const RELEASE_3_0_PREFIX = '3.0/';
 
 export interface Bp3dElement {
   fileId: string;
@@ -45,6 +54,30 @@ export function loadElements(fileIds: readonly string[]): Map<string, Bp3dElemen
     }
   }
   for (const id of fileIds) if (!result.has(id)) throw new Error(`Element ${id} not found in any archive`);
+  return result;
+}
+
+/** Reads whole concepts (e.g. "FMA7333") out of the 3.0 archive.  Their file id is "3.0/" + the concept id. */
+export function loadRelease3Elements(conceptIds: readonly string[]): Map<string, Bp3dElement> {
+  const result = new Map<string, Bp3dElement>();
+  if (conceptIds.length === 0) return result;
+  const names = new Map<string, string>();
+  for (const line of readFileSync(join(CACHE_DIR, PARTS_LIST_3_0), 'utf8').split('\n').slice(1)) {
+    const [id, name] = line.trim().split('\t');
+    if (id && name) names.set(id, name);
+  }
+  const wanted = new Set(conceptIds.map((id) => `${id}.obj`));
+  const base = (name: string) => name.split(/[\\/]/).pop() ?? '';
+  const files = unzipSync(readFileSync(join(CACHE_DIR, ZIP_3_0)), { filter: (file) => wanted.has(base(file.name)) });
+  const decoder = new TextDecoder();
+  for (const [name, bytes] of Object.entries(files)) {
+    const conceptId = base(name).replace(/\.obj$/, '');
+    const englishName = names.get(conceptId);
+    if (!englishName) throw new Error(`${conceptId} is not in the 3.0 parts list`);
+    const parsed = parseObj(decoder.decode(bytes));
+    result.set(RELEASE_3_0_PREFIX + conceptId, { ...parsed, fileId: RELEASE_3_0_PREFIX + conceptId, conceptId, englishName });
+  }
+  for (const id of conceptIds) if (!result.has(RELEASE_3_0_PREFIX + id)) throw new Error(`Concept ${id} not found in the 3.0 archive`);
   return result;
 }
 

@@ -52,6 +52,12 @@ export interface VesselDef<Id extends string = string> {
   structure: Id;
   color: string;
   rings: number;
+  /**
+   * An instrument rather than tissue.  It is drawn over see-through layers, so that it reads
+   * clearly inside a vessel or chamber the step has made see-through; anything solid in
+   * front still hides it.
+   */
+  instrument?: boolean;
   /** Shows a cut face (wall ring and lumen) on the last point. */
   cutEnd?: boolean;
   /** Centerline for a given scene state, or null to hide the vessel. */
@@ -61,17 +67,23 @@ export interface VesselDef<Id extends string = string> {
   dynamic: boolean;
 }
 
-/** A small mark on a vessel: an opening, a closure, a suture line. */
+/** A small mark on a vessel: an opening, a closure, a suture line, or a plug placed inside it. */
 export interface MarkerDef<Id extends string = string> {
   key: string;
   /** The marker is hidden together with this structure. */
   structure?: Id;
-  kind: 'opening' | 'closure' | 'suture-ring';
+  /**
+   * 'plug' is a closure device left inside a vessel: a short body lying along `normal`
+   * with a wider flat rim at the end `normal` points to.
+   */
+  kind: 'opening' | 'closure' | 'suture-ring' | 'plug';
   /** Anatomical millimetres. */
   position: Vec3;
   /** Unit vector the marker faces along. */
   normal: Vec3;
   radiusMm: number;
+  /** 'plug' only: length of the body. */
+  lengthMm?: number;
   amount: (scene: SceneState) => number;
 }
 
@@ -134,20 +146,56 @@ export interface SceneState<Id extends string = string> {
   extra: Record<string, number>;
 }
 
+/** Words about one structure that differ in this procedure from the region's general text. */
+export interface StructureNote {
+  description?: string;
+  /** Further reading; must be a link the region's tests list as checked. */
+  wikipedia?: string;
+  /** Overrides whether the structure is drawn as faint surroundings (false: drawn solid). */
+  context?: boolean;
+}
+
 export interface ProcedureDefinition<Id extends string = string> {
   id: string;
   title: string;
   region: string;
   modelUrl: string;
+  /**
+   * Every structure this procedure shows: the region's meshes it uses and whatever it draws
+   * itself (`vessels`).  A region mesh that is not listed is left out of the picture and of
+   * the list of parts.
+   */
+  structures: Id[];
+  /**
+   * Listed structures that are switched off when the walkthrough opens, to keep the picture
+   * uncluttered.  They stay in the list of parts, where the reader can switch them on.
+   */
+  hiddenAtStart?: Id[];
+  /**
+   * Listed structures the walkthrough itself has no use for: the rest of the region, offered
+   * in the list of parts for a reader who wants to see it.  All of them are in `hiddenAtStart`,
+   * and no step, label or marker refers to them.
+   */
+  optional?: Id[];
+  /** What to say about a structure in this procedure, where the region's general text does not fit. */
+  structureNotes?: Partial<Record<Id, StructureNote>>;
   steps: Step<Id>[];
   vessels: VesselDef<Id>[];
   markers: MarkerDef<Id>[];
   labels: LabelDef<Id>[];
-  warp: WarpDef<Id>;
+  /** Only for a procedure in which a vessel pushes its neighbours aside. */
+  warp?: WarpDef<Id>;
   sources: Record<string, SourceRef>;
   review: { status: 'unreviewed' | 'reviewed'; note: string; updated: string };
-  /** Text of the About panel: what this is, and what in the pictures is illustrative. */
-  about: { summary: string; caveats: Array<{ title: string; text: string }> };
+  /** Text of the About panel: what this is, how far to trust it, and what in the pictures is illustrative. */
+  about: {
+    summary: string;
+    /** Points about this procedure's picture, listed under "How far to trust it". */
+    trust: Array<{ title: string; text: string }>;
+    caveats: Array<{ title: string; text: string }>;
+    /** Things in the body that matter here but are not in the picture. */
+    notDrawn: readonly string[];
+  };
   /** Maps a timeline position to the scene. */
   evaluate: (u: number) => SceneState<Id>;
 }

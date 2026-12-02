@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Interactive 3D visualisations of surgical procedures. v1: pulmonary artery sling repair.",
+  "description": "Interactive 3D visualisations of surgical procedures in the chest and abdomen: pulmonary artery sling repair, cardiac catheterization, PDA closure, coarctation repair, coronary bypass, bronchoscopy, lung lobectomy, gallbladder removal, kidney transplant.",
   "engines": {
     "node": ">=22.13"
   },
@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "assets:fetch": "tsx pipeline/fetch-bp3d.ts",
-    "assets:build": "tsx pipeline/build-region.ts",
+    "assets:build": "tsx pipeline/build-region.ts thorax && tsx pipeline/build-region.ts abdomen",
     "assets:landmarks": "tsx pipeline/extract-landmarks.ts",
     "assets": "npm run assets:fetch && npm run assets:build && npm run assets:landmarks",
     "validate:assets": "vitest run src/procedures/pa-sling/__tests__/data.test.ts",

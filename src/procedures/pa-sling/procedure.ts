@@ -4,7 +4,8 @@
  * Camera poses are in viewer space (metres; +x patient-left, +y up, +z towards the front).
  */
 import landmarks from '../../regions/thorax/landmarks.generated.json';
-import { PALETTE, type StructureId } from '../../regions/thorax/structures.ts';
+import { withRestOfChest } from '../../regions/thorax/rest.ts';
+import { NEVER_DRAWN, PALETTE, type StructureId } from '../../regions/thorax/structures.ts';
 import {
   closestOnPolyline,
   normalize,
@@ -17,7 +18,7 @@ import {
 } from '../../viewer/geometry/curve.ts';
 import { evaluateSteps } from '../../viewer/timeline/evaluate.ts';
 import type { LabelDef, MarkerDef, Pose, ProcedureDefinition, SceneState, Step } from '../../viewer/types.ts';
-import { ABOUT_CAVEATS, DISCLAIMER, PROCEDURE_TITLE, REVIEW, STEP_COPY } from './content.en.ts';
+import { ABOUT_CAVEATS, ABOUT_TRUST, DISCLAIMER, PROCEDURE_TITLE, REVIEW, STEP_COPY, STRUCTURE_NOTES } from './content.en.ts';
 import {
   LPA_RINGS,
   REPAIRED_CENTERLINE,
@@ -302,12 +303,36 @@ const archAxis: Centerline = {
 
 const envelope: Centerline[] = [0, 0.5, 1, 1.25, 1.5, 1.75, 2].map((m) => lpaShape(m));
 
-export const paSling: ProcedureDefinition<StructureId> = {
+export const paSling: ProcedureDefinition<StructureId> = withRestOfChest({
   id: 'pa-sling',
   title: PROCEDURE_TITLE,
-  about: { summary: DISCLAIMER, caveats: ABOUT_CAVEATS },
+  about: {
+    summary: DISCLAIMER,
+    trust: ABOUT_TRUST,
+    caveats: ABOUT_CAVEATS,
+    notDrawn: [...NEVER_DRAWN, 'ligamentum arteriosum', 'branches of the aortic arch'],
+  },
   region: 'thorax',
   modelUrl: 'models/thorax.glb',
+  structures: [
+    'trachea',
+    'right_main_bronchus',
+    'left_main_bronchus',
+    'esophagus',
+    'ascending_aorta',
+    'aortic_arch',
+    'descending_aorta',
+    'superior_vena_cava',
+    'heart',
+    'pulmonary_trunk',
+    'right_pulmonary_artery',
+    'left_pulmonary_artery',
+    'right_lung_arteries',
+    'left_lung_arteries',
+    'right_lung_airways',
+    'left_lung_airways',
+  ],
+  structureNotes: STRUCTURE_NOTES,
   steps: STEPS,
   sources: SOURCES,
   review: REVIEW,
@@ -377,4 +402,4 @@ export const paSling: ProcedureDefinition<StructureId> = {
     envelope,
   },
   evaluate: (u) => evaluateSteps(STEPS, u, transitionExtras),
-};
+});

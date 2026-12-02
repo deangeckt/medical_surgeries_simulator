@@ -1,4 +1,4 @@
-import { STRUCTURES, type StructureId } from '../regions/thorax/structures.ts';
+import type { Parts } from '../regions/parts.ts';
 import { set, store, useApp } from '../state/store.ts';
 
 const CARD_WIDTH = 300;
@@ -9,14 +9,14 @@ const COMPACT_QUERY = '(max-width: 760px), (max-height: 500px)';
  * The small card that names a structure.  While hovering it follows the pointer and
  * cannot be clicked; clicking the model pins it in place so the link can be reached.
  */
-export function HoverCard() {
+export function HoverCard({ parts }: { parts: Parts }) {
   const hover = useApp((state) => state.hover);
   const pinned = useApp((state) => state.pinned);
   const enabled = useApp((state) => state.hoverEnabled);
   const hidden = useApp((state) => state.hidden);
   const hit = pinned ?? (enabled ? hover : null);
   if (!hit) return null;
-  const info = STRUCTURES[hit.id as StructureId];
+  const info = parts.info[hit.id];
   if (!info) return null;
   const isHidden = hidden.includes(info.id);
 

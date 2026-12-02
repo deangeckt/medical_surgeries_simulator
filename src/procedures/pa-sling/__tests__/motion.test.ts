@@ -76,10 +76,10 @@ describe('the moving artery and its neighbours', () => {
   const sampled = shapes.filter((_, i) => i % 3 === 0);
 
   it('never passes through a structure that the model pushes aside', { timeout: 120_000 }, () => {
-    for (const id of [...paSling.warp.radial.map((entry) => entry.structure), 'esophagus']) {
+    for (const id of [...paSling.warp!.radial.map((entry) => entry.structure), 'esophagus']) {
       const mesh = region.get(id)!;
       for (const { m, line } of sampled) {
-        const field = millimetreField(warped(mesh, paSling.warp, line), mesh.indices);
+        const field = millimetreField(warped(mesh, paSling.warp!, line), mesh.indices);
         const gap = smallestGap(line, field, mediastinal);
         expect(gap, `${id} at m = ${m.toFixed(2)}: overlap ${(-gap).toFixed(2)} mm`).toBeGreaterThan(-0.35);
       }

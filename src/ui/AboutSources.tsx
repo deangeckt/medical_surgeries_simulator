@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { NOT_DRAWN } from '../regions/thorax/structures.ts';
 import { set } from '../state/store.ts';
 import type { ProcedureDefinition } from '../viewer/types.ts';
 
@@ -12,7 +11,7 @@ export function AboutSources({ procedure }: { procedure: ProcedureDefinition }) 
   useEffect(() => close.current?.focus(), []);
   // Per-step items first, then the region's list minus anything a step already names.
   const fromSteps = [...new Set(procedure.steps.flatMap((step) => step.notShown ?? []))];
-  const fromRegion = NOT_DRAWN.filter((item) => !fromSteps.some((named) => named.includes(item)));
+  const fromRegion = procedure.about.notDrawn.filter((item) => !fromSteps.some((named) => named.includes(item)));
   const joined = [...fromSteps, ...fromRegion].join(', ');
   const notDrawn = joined.charAt(0).toUpperCase() + joined.slice(1);
   return (
@@ -30,14 +29,14 @@ export function AboutSources({ procedure }: { procedure: ProcedureDefinition }) 
             <strong>Review status.</strong> {procedure.review.note} (Last updated {procedure.review.updated}.)
           </li>
           <li>
-            <strong>The body is an adult’s.</strong> No openly licensed 3D model of a child’s chest exists, so nothing
+            <strong>The body is an adult’s.</strong> No openly licensed 3D model of a child’s body exists, so nothing
             here should be read as a size or a distance.
           </li>
-          <li>
-            <strong>The abnormal artery is drawn, not scanned.</strong> Its course follows published descriptions of
-            the condition. It is drawn narrower where it passes behind the windpipe, because an adult chest has no
-            spare room there.
-          </li>
+          {procedure.about.trust.map((point) => (
+            <li key={point.title}>
+              <strong>{point.title}.</strong> {point.text}
+            </li>
+          ))}
         </ul>
 
         <h3>What is illustrative in the pictures</h3>
@@ -47,6 +46,13 @@ export function AboutSources({ procedure }: { procedure: ProcedureDefinition }) 
               <strong>{caveat.title}.</strong> {caveat.text}
             </li>
           ))}
+          {(procedure.optional?.length ?? 0) > 0 && (
+            <li>
+              <strong>Parts that start switched off.</strong> The list of parts also offers parts of the body that
+              this walkthrough does not need. They are the model body’s ordinary anatomy, drawn as they are: no step
+              describes them, and they do not change with the condition or the operation shown.
+            </li>
+          )}
         </ul>
 
         <h3>Not drawn</h3>

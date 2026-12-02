@@ -64,7 +64,7 @@ describe('the sling', () => {
   });
 
   it('threads between its neighbours: its centerline is inside none of them', () => {
-    for (const id of [...paSling.warp.radial.map((entry) => entry.structure), 'ascending_aorta', 'superior_vena_cava', 'heart']) {
+    for (const id of [...paSling.warp!.radial.map((entry) => entry.structure), 'ascending_aorta', 'superior_vena_cava', 'heart']) {
       const mesh = region.get(id)!;
       const field = millimetreField(mesh.positions, mesh.indices);
       // Beyond 42 mm left the artery is inside the lung hilum, where vessels and airways interleave.
@@ -74,9 +74,9 @@ describe('the sling', () => {
   });
 
   it('is given room by the warp: no neighbour is left overlapping it', () => {
-    for (const id of [...paSling.warp.radial.map((entry) => entry.structure), 'esophagus']) {
+    for (const id of [...paSling.warp!.radial.map((entry) => entry.structure), 'esophagus']) {
       const mesh = region.get(id)!;
-      const field = millimetreField(warped(mesh, paSling.warp, sling), mesh.indices);
+      const field = millimetreField(warped(mesh, paSling.warp!, sling), mesh.indices);
       const gap = smallestGap(sling, field, (p) => p[0] < 42);
       expect(gap, `${id} overlaps the sling artery by ${(-gap).toFixed(2)} mm`).toBeGreaterThan(-0.35);
     }
