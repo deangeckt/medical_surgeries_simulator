@@ -335,34 +335,143 @@ input[role='switch']:checked::after { transform: translateX(16px); background: #
   .timeline-steps .current .step-name { display: inline; }
 }
 
-/* Phones: title on top, step text as a sheet above the controls */
+/* ── Phones ───────────────────────────────────────────────────────────────────────────────
+   The model gets the middle of the screen.  The view options and list of parts fold away
+   into a drawer at the side, opened from a button in the top bar, and the step text sits in
+   a small box at the foot of the screen (beside the model when the phone is on its side).
+   The first query below must match COMPACT_QUERY in ui/HoverCard.tsx. */
+
+/* Phone-only pieces */
+.options-toggle, .drawer-head, .drawer-about { display: none; }
+
+/* Phones either way up (and other small windows): smaller text, options in a drawer */
+@media (max-width: 760px), (max-height: 500px) {
+  :root { --gap: 8px; --bar: 50px; font-size: 13px; }
+  .footer { display: none; }
+
+  .options-toggle {
+    position: absolute; top: var(--gap); right: var(--gap); width: var(--bar); height: var(--bar); padding: 0;
+    display: grid; place-items: center; align-content: center; gap: 1px;
+    color: var(--ink); font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em;
+  }
+  .options-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .options-toggle[aria-expanded='true'] { color: var(--accent); border-color: var(--accent-line); }
+
+  .controls { display: none; }
+  .controls.open {
+    display: grid; align-content: start; z-index: 7;
+    top: calc(2 * var(--gap) + var(--bar)); right: var(--gap); bottom: var(--drawer-bottom);
+    width: min(270px, calc(100% - 2 * var(--gap) - 48px)); max-height: none;
+    padding: 8px 12px 12px; gap: 8px; background: var(--card-solid);
+    animation: drawer-in 0.18s ease-out;
+  }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .drawer-head h2 { font-size: 14px; font-weight: 600; color: var(--heading); }
+  .drawer-about { display: block; border-top: 1px solid var(--line); padding-top: 10px; }
+  .switch-label { font-size: 13px; }
+  .switch-hint { display: none; }
+  .view-row, .parts-head { padding-top: 8px; }
+  .chip-button { padding: 3px 9px; font-size: 12px; }
+  .part-name { font-size: 12.5px; padding: 4px 6px; }
+
+  .title-card h1 { font-size: 14px; }
+  .badge { font-size: 10.5px; padding: 1px 7px 1px 6px; gap: 5px; }
+  .badge-dot { width: 6px; height: 6px; }
+
+  .step-panel { padding: 9px 12px 10px; gap: 5px; line-height: 1.45; }
+  .step-panel .eyebrow { font-size: 10px; }
+  .step-panel h2 { font-size: 15px; line-height: 1.25; }
+  .note { font-size: 12px; padding: 5px 8px; }
+  .sources { font-size: 12px; }
+
+  .orientation { padding: 4px 9px; font-size: 11px; line-height: 1.35; border-radius: 9px; text-align: left; }
+
+  /* A part's card covers the step text while it is open, not the model. */
+  .hover-card, .hover-card.docked {
+    top: auto; width: auto; z-index: 6; padding: 10px 12px; font-size: 13px;
+    background: var(--card-solid); overflow-y: auto; scrollbar-width: thin;
+  }
+  .hover-head h3 { font-size: 14.5px; }
+
+  .timeline { padding: 0 10px 0 8px; gap: 8px; }
+  .timeline-buttons { gap: 4px; }
+  .icon-button { width: 32px; height: 32px; }
+  .icon-button.primary { width: 38px; height: 38px; }
+  .timeline-steps .step-name, .timeline-steps .current .step-name { display: none; }
+  .timeline-steps button { padding: 2px 4px; }
+
+  .callout-box { max-width: 124px; padding: 4px 7px; font-size: 11px; border-radius: 7px; }
+
+  .modal { padding: 18px 16px 20px; gap: 7px; font-size: 13px; }
+  .modal h2 { font-size: 18px; padding-right: 28px; }
+}
+
+/* Phones upright: top bar, the model, then the step text and the walkthrough controls */
 @media (max-width: 760px) {
-  :root { --gap: 8px; font-size: 14px; }
+  .app {
+    --timeline-h: 54px;
+    --sheet-h: clamp(108px, 21vh, 168px);
+    --sheet-h: clamp(108px, 21dvh, 168px);
+    --sheet-bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px) + var(--timeline-h) + 6px);
+    --dock-top: calc(var(--sheet-bottom) + var(--sheet-h));
+    --drawer-bottom: calc(var(--dock-top) + var(--gap));
+  }
+  /* The 3D view fills only the space between the bars, so the model is framed in it. */
+  .stage, .vignette { top: calc(var(--gap) + var(--bar)); bottom: var(--dock-top); }
+
   .left-column { display: contents; }
   .left-column > .card { position: absolute; }
-  .brand { top: var(--gap); left: var(--gap); right: var(--gap); padding: 6px 10px; }
-  .brand .logo { width: 26px; height: 26px; }
-  .brand-name { font-size: 16px; }
-  .title-card { top: 54px; left: var(--gap); right: var(--gap); padding: 10px 12px; }
-  .title-card h1 { font-size: 17px; }
-  .badge { margin-top: 6px; font-size: 11px; padding: 2px 8px 2px 6px; }
-  .controls { top: 130px; width: 200px; padding: 8px 10px; gap: 7px; max-height: 38%; }
-  .switch-hint { display: none; }
-  .chip-button { padding: 2px 8px; font-size: 12px; }
-  .step-panel {
-    top: auto; bottom: 118px; left: var(--gap); right: var(--gap); width: auto; max-height: 34%;
-    padding: 12px 14px;
+  /* Top bar: the logo goes home, then the operation's name, then the options button */
+  .brand { top: var(--gap); left: var(--gap); width: 42px; height: var(--bar); padding: 0; justify-content: center; }
+  .brand .logo { width: 28px; height: 28px; }
+  .brand-name { display: none; }
+  .title-card {
+    top: var(--gap); left: calc(var(--gap) + 48px); right: calc(var(--gap) + var(--bar) + 6px); height: var(--bar);
+    padding: 0 10px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 3px;
   }
-  .step-panel h2 { font-size: 17px; }
-  .timeline { bottom: 46px; padding: 8px 10px; gap: 8px; }
-  .icon-button { width: 34px; height: 34px; }
-  .icon-button.primary { width: 38px; height: 38px; }
-  .orientation { top: 130px; bottom: auto; left: var(--gap); right: auto; text-align: left; }
-  .hover-card, .hover-card.docked { left: var(--gap); right: var(--gap); top: auto; bottom: 118px; width: auto; z-index: 6; }
-  .callout-box { max-width: 150px; font-size: 12px; }
-  .footer { bottom: 8px; }
+  .title-card h1 { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { margin-top: 0; }
+
+  .orientation { top: calc(2 * var(--gap) + var(--bar)); bottom: auto; left: var(--gap); right: auto; }
+
+  .step-panel { top: auto; left: var(--gap); right: var(--gap); bottom: var(--sheet-bottom); width: auto; height: var(--sheet-h); }
+  .hover-card, .hover-card.docked {
+    left: var(--gap); right: var(--gap); bottom: var(--sheet-bottom);
+    min-height: var(--sheet-h); max-height: calc(var(--sheet-h) + 90px);
+  }
+  .timeline {
+    left: var(--gap); right: var(--gap); bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px));
+    width: auto; transform: none; height: var(--timeline-h);
+  }
+}
+
+/* Phones on their side: the step text in a narrow column on the left, the model beside it */
+@media (max-height: 500px) and (min-width: 761px) {
+  .app {
+    --column: 290px;
+    --timeline-h: 52px;
+    --drawer-bottom: calc(2 * var(--gap) + var(--timeline-h));
+  }
+  .stage, .vignette { left: calc(var(--gap) + var(--column)); bottom: calc(var(--gap) + var(--timeline-h)); }
+  .left-column { width: var(--column); bottom: var(--gap); gap: var(--gap); }
+  .brand { padding: 6px 10px; gap: 9px; }
+  .brand .logo { width: 26px; height: 26px; }
+  .brand-name { font-size: 15px; }
+  .title-card { padding: 8px 12px 10px; }
+  .badge { margin-top: 5px; }
+  .orientation { top: var(--gap); bottom: auto; left: calc(2 * var(--gap) + var(--column)); right: auto; }
+  .hover-card, .hover-card.docked { left: var(--gap); right: auto; bottom: var(--gap); width: var(--column); max-height: 62%; }
+  .timeline {
+    left: calc(2 * var(--gap) + var(--column)); right: var(--gap); bottom: var(--gap);
+    width: auto; transform: none; height: var(--timeline-h);
+  }
+}
+
+@keyframes drawer-in {
+  from { transform: translateX(24px); opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .controls.open { animation: none; }
 }

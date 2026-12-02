@@ -15,6 +15,8 @@
 - **Parts** (right panel): parts are listed in four groups. Every part and every group has its own switch to show or hide it; "Show all" brings everything back. Clicking a part on the model highlights its row in the list and scrolls to it, and the pinned card has a "Hide this part" button.
 - **Dark screen** switch: dark is the default; switching it off gives a light background. The choice is remembered in the browser.
 
+On phones (`max-width: 760px`, or `max-height: 500px` on their side) the model keeps the middle of the screen. The view options, list of parts and About button fold into a drawer opened by the **Options** button at the top right; touching the model or choosing a view closes it. The step text sits in a small scrolling box above the walkthrough bar (beside the model when the phone is on its side), and a part's card covers that box rather than the model.
+
 ## Layout
 
 ```

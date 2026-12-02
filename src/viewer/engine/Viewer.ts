@@ -157,7 +157,14 @@ export class Viewer<Id extends string> {
   private hoverEnabled = true;
   private readonly hidden = new Set<Id>();
   private readonly labelLayer = document.createElement('div');
-  private readonly labels: Array<{ def: LabelDef<Id>; root: HTMLDivElement; line: HTMLDivElement; box: HTMLDivElement }> = [];
+  /** `boxWidth` is measured when first needed and forgotten on resize (0 = not yet measured). */
+  private readonly labels: Array<{
+    def: LabelDef<Id>;
+    root: HTMLDivElement;
+    line: HTMLDivElement;
+    box: HTMLDivElement;
+    boxWidth: number;
+  }> = [];
   private contextOpacity = 0.13;
   private hovered: Id | null = null;
   private pointer: { x: number; y: number } | null = null;
@@ -428,7 +435,7 @@ export class Viewer<Id extends string> {
       root.append(line, dot, box);
       root.style.display = 'none';
       this.labelLayer.appendChild(root);
-      this.labels.push({ def, root, line, box });
+      this.labels.push({ def, root, line, box, boxWidth: 0 });
     }
   }
 
@@ -437,6 +444,8 @@ export class Viewer<Id extends string> {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
     const projected = new THREE.Vector3();
+    // Leader lines are drawn for a desktop screen; on a phone they are shortened in proportion.
+    const reach = Math.min(1, width / 700);
     for (const label of this.labels) {
       const amount =
         state && this.ready && !(label.def.structure && this.hidden.has(label.def.structure)) ? label.def.amount(state) : 0;
@@ -452,14 +461,20 @@ export class Viewer<Id extends string> {
       }
       const x = (projected.x * 0.5 + 0.5) * width;
       const y = (-projected.y * 0.5 + 0.5) * height;
-      const [dx, dy] = label.def.offset;
+      const dx = label.def.offset[0] * reach;
+      const dy = label.def.offset[1] * reach;
       label.root.style.display = '';
       label.root.style.opacity = String(Math.min(1, amount));
       label.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       label.line.style.width = `${Math.hypot(dx, dy).toFixed(1)}px`;
       label.line.style.transform = `rotate(${Math.atan2(dy, dx).toFixed(4)}rad)`;
-      // The text box hangs off the far end of the line, on the side the line points to.
-      label.box.style.transform = `translate(${dx}px, ${dy}px) translate(${dx < 0 ? '-100%' : '0'}, -50%)`;
+      // The text box hangs off the far end of the line, on the side the line points to,
+      // slid sideways if it would otherwise run off the edge of the stage.
+      if (!label.boxWidth) label.boxWidth = label.box.offsetWidth;
+      const left = x + dx - (dx < 0 ? label.boxWidth : 0);
+      const margin = 6;
+      const slide = Math.max(margin - left, Math.min(0, width - margin - label.boxWidth - left));
+      label.box.style.transform = `translate(${(dx + slide).toFixed(1)}px, ${dy.toFixed(1)}px) translate(${dx < 0 ? '-100%' : '0'}, -50%)`;
     }
   }
 
@@ -814,6 +829,8 @@ export class Viewer<Id extends string> {
     // Keep the whole model in view on tall, narrow screens.
     this.camera.fov = width / height < 0.8 ? 40 : 28;
     this.camera.updateProjectionMatrix();
+    // Label text changes size with the screen (styles.css), so measure the boxes again.
+    for (const label of this.labels) label.boxWidth = 0;
     this.dirty = true;
   }
 

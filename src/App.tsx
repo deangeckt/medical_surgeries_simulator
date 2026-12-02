@@ -30,6 +30,7 @@ export function App() {
   const error = useApp((state) => state.error);
   const progress = useApp((state) => state.progress);
   const panel = useApp((state) => state.panel);
+  const optionsOpen = useApp((state) => state.optionsOpen);
 
   const player = useMemo(
     () =>
@@ -100,6 +101,7 @@ export function App() {
       progress: 0,
       error: null,
       panel: 'none',
+      optionsOpen: false,
     });
     const styles = Object.fromEntries(
       Object.values(STRUCTURES).map((info) => [info.id, { color: info.color, context: info.context }]),
@@ -159,7 +161,7 @@ export function App() {
       else if (event.key === ' ') {
         event.preventDefault();
         togglePlay();
-      } else if (event.key === 'Escape') set({ pinned: null, panel: 'none' });
+      } else if (event.key === 'Escape') set({ pinned: null, panel: 'none', optionsOpen: false });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -167,7 +169,8 @@ export function App() {
 
   return (
     <div className="app">
-      <div className="stage" ref={container} />
+      {/* Touching the model folds the phone drawer of view options away again. */}
+      <div className="stage" ref={container} onPointerDown={() => store.getState().optionsOpen && set({ optionsOpen: false })} />
       <div className="vignette" aria-hidden="true" />
 
       <div className="left-column">
@@ -184,6 +187,21 @@ export function App() {
         </header>
         <StepPanel procedure={procedure} />
       </div>
+      {/* Phones only: opens the view options and list of parts, folded away to the side. */}
+      <button
+        type="button"
+        className="card options-toggle"
+        aria-expanded={optionsOpen}
+        aria-controls="view-options"
+        onClick={() => set({ optionsOpen: !optionsOpen })}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+          <circle cx="15" cy="7" r="2" />
+          <circle cx="9" cy="17" r="2" />
+        </svg>
+        <span>Options</span>
+      </button>
       <Controls
         onView={(direction) => viewer.current?.lookFrom(direction)}
         onResetView={() => {

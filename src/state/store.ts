@@ -21,6 +21,8 @@ export interface AppState {
   /** Ids of structures the user has switched off. */
   hidden: string[];
   listOpen: boolean;
+  /** Phones: the view options and list of parts are folded away to the side until asked for. */
+  optionsOpen: boolean;
   theme: 'dark' | 'light';
   hover: PointerHit | null;
   pinned: PointerHit | null;
@@ -39,7 +41,10 @@ export const store = createStore<AppState>(() => ({
   playing: false,
   hoverEnabled: true,
   hidden: [],
-  listOpen: typeof window !== 'undefined' && window.innerWidth >= 1100,
+  // Open on wide screens, which have room for it, and on phones, where it sits in a drawer
+  // that is itself closed until asked for.
+  listOpen: typeof window !== 'undefined' && (window.innerWidth >= 1100 || window.innerWidth <= 760),
+  optionsOpen: false,
   theme: 'dark',
   hover: null,
   pinned: null,

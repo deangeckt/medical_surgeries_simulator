@@ -46,6 +46,7 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
   const userCamera = useApp((state) => state.userCamera);
   const listOpen = useApp((state) => state.listOpen);
   const theme = useApp((state) => state.theme);
+  const optionsOpen = useApp((state) => state.optionsOpen);
   const pinnedId = useApp((state) => state.pinned?.id ?? null);
   const hoverId = useApp((state) => state.hover?.id ?? null);
   // The faint lung branches are background; their group starts folded to keep the list short.
@@ -65,7 +66,14 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
   }, [pinnedId]);
 
   return (
-    <aside className="card controls" aria-label="View options">
+    <aside id="view-options" className={`card controls${optionsOpen ? ' open' : ''}`} aria-label="View options">
+      {/* Phones only: the panel is a drawer, opened from the button in the top bar. */}
+      <div className="drawer-head">
+        <h2>View options</h2>
+        <button type="button" className="close" onClick={() => set({ optionsOpen: false })} aria-label="Close view options">
+          ×
+        </button>
+      </div>
       <Switch
         label="Hover info"
         hint="Point at a part to see what it is"
@@ -85,7 +93,8 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
             type="button"
             className="chip-button"
             onClick={() => {
-              set({ userCamera: true });
+              // On phones the drawer closes, so the new view can be seen.
+              set({ userCamera: true, optionsOpen: false });
               onView(view.direction);
             }}
           >
@@ -94,7 +103,14 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
         ))}
       </div>
       {userCamera && (
-        <button type="button" className="text-button" onClick={onResetView}>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            set({ optionsOpen: false });
+            onResetView();
+          }}
+        >
           Return to this step’s view
         </button>
       )}
@@ -195,6 +211,10 @@ export function Controls({ onView, onResetView, onFocusStructure }: Props) {
             </section>
           );
         })}
+      {/* Phones have no room for the About button at the foot of the screen; it lives here. */}
+      <button type="button" className="text-button drawer-about" onClick={() => set({ panel: 'about', optionsOpen: false })}>
+        About &amp; sources
+      </button>
     </aside>
   );
 }

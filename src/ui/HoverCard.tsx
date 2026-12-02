@@ -2,6 +2,8 @@ import { STRUCTURES, type StructureId } from '../regions/thorax/structures.ts';
 import { set, store, useApp } from '../state/store.ts';
 
 const CARD_WIDTH = 300;
+/** Phones, either way up.  Must match the first phone query in styles.css. */
+const COMPACT_QUERY = '(max-width: 760px), (max-height: 500px)';
 
 /**
  * The small card that names a structure.  While hovering it follows the pointer and
@@ -19,7 +21,8 @@ export function HoverCard() {
   const isHidden = hidden.includes(info.id);
 
   // x < 0 means "opened from the list of parts": dock it rather than place it at a pointer.
-  const docked = hit.x < 0 || window.innerWidth < 760;
+  // On a phone it is always docked, over the step text, where it hides none of the model.
+  const docked = hit.x < 0 || window.matchMedia(COMPACT_QUERY).matches;
   const style: React.CSSProperties = docked
     ? {}
     : {
