@@ -24,7 +24,7 @@
  * The amounts are geometric consequences of the vessel's position, not measurements of
  * any patient; the site says so wherever the indentation is visible.
  */
-import { closestOnPolyline, dot, sub, type Centerline, type Vec3 } from '../geometry/curve.ts';
+import { closestOnPolyline, PolylineLookup, type Centerline, type Vec3 } from '../geometry/curve.ts';
 
 export interface RadialWarpParams {
   /** Extra gap left between vessel wall and neighbour. */
@@ -57,25 +57,29 @@ export function radialWarp(
   if (params.reach < 2) throw new Error('radialWarp: reach must be at least 2 or the surface can fold');
   let maximum = 0;
   const count = subset ? subset.length : rest.length / 3;
+  const radii = vessel.radii;
+  const hit = new PolylineLookup(vessel.points);
+  // Nothing at or beyond the widest R moves, so the search need not look that far.
+  let widest = 0;
+  for (const radius of radii) widest = Math.max(widest, radius);
+  const furthest = (widest + params.clearance) * params.reach;
   for (let k = 0; k < count; k++) {
     const i = (subset ? subset[k]! : k) * 3;
-    const p: Vec3 = [rest[i]!, rest[i + 1]!, rest[i + 2]!];
-    const hit = closestOnPolyline(vessel.points, p);
-    const radius =
-      vessel.radii[hit.index]! + (vessel.radii[hit.index + 1]! - vessel.radii[hit.index]!) * hit.t;
+    const px = rest[i]!;
+    const py = rest[i + 1]!;
+    const pz = rest[i + 2]!;
+    out[i] = px;
+    out[i + 1] = py;
+    out[i + 2] = pz;
+    if (!hit.query(px, py, pz, furthest)) continue;
+    const radius = radii[hit.index]! + (radii[hit.index + 1]! - radii[hit.index]!) * hit.t;
     const d = hit.distance;
-    const target = radialRemap(d, radius, params);
-    const move = target - d;
-    if (move <= 0 || d < 1e-9) {
-      out[i] = p[0];
-      out[i + 1] = p[1];
-      out[i + 2] = p[2];
-      continue;
-    }
+    const move = radialRemap(d, radius, params) - d;
+    if (move <= 0 || d < 1e-9) continue;
     const f = move / d;
-    out[i] = p[0] + (p[0] - hit.point[0]) * f;
-    out[i + 1] = p[1] + (p[1] - hit.point[1]) * f;
-    out[i + 2] = p[2] + (p[2] - hit.point[2]) * f;
+    out[i] = px + (px - hit.x) * f;
+    out[i + 1] = py + (py - hit.y) * f;
+    out[i + 2] = pz + (pz - hit.z) * f;
     if (move > maximum) maximum = move;
   }
   return maximum;
@@ -119,11 +123,37 @@ export interface DirectionalPushParams {
   follow: number;
 }
 
+/** Where each vertex sits on the pushed tube's own axis.  It never changes, so it is worked out once. */
+export interface OwnAxis {
+  /** Closest point on the axis, xyz per listed vertex. */
+  points: Float64Array;
+  /** Radius of the tube at that point, per listed vertex. */
+  radii: Float64Array;
+}
+
+/** Looks up `OwnAxis` for the vertices listed in `subset` (all vertices when omitted). */
+export function ownAxis(rest: Float32Array, axis: Centerline, subset?: Uint32Array): OwnAxis {
+  const count = subset ? subset.length : rest.length / 3;
+  const points = new Float64Array(count * 3);
+  const radii = new Float64Array(count);
+  const own = new PolylineLookup(axis.points);
+  for (let k = 0; k < count; k++) {
+    const i = (subset ? subset[k]! : k) * 3;
+    own.query(rest[i]!, rest[i + 1]!, rest[i + 2]!);
+    points[k * 3] = own.x;
+    points[k * 3 + 1] = own.y;
+    points[k * 3 + 2] = own.z;
+    radii[k] = axis.radii[own.index]! + (axis.radii[own.index + 1]! - axis.radii[own.index]!) * own.t;
+  }
+  return { points, radii };
+}
+
 /**
  * Pushes a soft tube away from the vessel along `direction`.  For each vertex the vessel
  * surface height along `direction` at the vertex's lateral position is compared with the
  * tube's own near wall; the shortfall is the push, scaled from 1 at the near wall to
  * `follow` at the far wall.  Returns the largest displacement applied.
+ * `own` is `ownAxis(rest, params.axis, subset)`; pass it in when calling repeatedly.
  */
 export function directionalPush(
   rest: Float32Array,
@@ -131,39 +161,47 @@ export function directionalPush(
   vessel: Centerline,
   params: DirectionalPushParams,
   subset?: Uint32Array,
+  own: OwnAxis = ownAxis(rest, params.axis, subset),
 ): number {
-  const n = params.direction;
+  const nx = params.direction[0];
+  const ny = params.direction[1];
+  const nz = params.direction[2];
   let maximum = 0;
   const count = subset ? subset.length : rest.length / 3;
+  const radii = vessel.radii;
+  const hit = new PolylineLookup(vessel.points);
   for (let k = 0; k < count; k++) {
     const i = (subset ? subset[k]! : k) * 3;
-    const p: Vec3 = [rest[i]!, rest[i + 1]!, rest[i + 2]!];
-    out[i] = p[0];
-    out[i + 1] = p[1];
-    out[i + 2] = p[2];
-    const hit = closestOnPolyline(vessel.points, p);
-    const radius =
-      vessel.radii[hit.index]! + (vessel.radii[hit.index + 1]! - vessel.radii[hit.index]!) * hit.t;
+    const px = rest[i]!;
+    const py = rest[i + 1]!;
+    const pz = rest[i + 2]!;
+    out[i] = px;
+    out[i + 1] = py;
+    out[i + 2] = pz;
+    if (!hit.query(px, py, pz)) continue;
+    const radius = radii[hit.index]! + (radii[hit.index + 1]! - radii[hit.index]!) * hit.t;
     const core = radius + params.clearance;
-    const offset = sub(p, hit.point);
-    const s = dot(offset, n);
-    const lateral = Math.sqrt(Math.max(0, dot(offset, offset) - s * s));
+    const ox = px - hit.x;
+    const oy = py - hit.y;
+    const oz = pz - hit.z;
+    const s = ox * nx + oy * ny + oz * nz;
+    const lateral = Math.sqrt(Math.max(0, ox * ox + oy * oy + oz * oz - s * s));
     const halfWidth = core * params.spread;
     if (lateral >= halfWidth) continue;
     // Height of the (smoothed) vessel surface above its centerline along n.
     const surface = core * Math.cos((Math.PI * lateral) / (2 * halfWidth));
     // Where this tube's own near and far walls are, measured the same way.
-    const own = closestOnPolyline(params.axis.points, p);
-    const ownRadius = params.axis.radii[own.index]! + (params.axis.radii[own.index + 1]! - params.axis.radii[own.index]!) * own.t;
-    const axisHeight = dot(sub(own.point, hit.point), n);
+    const ownRadius = own.radii[k]!;
+    const axisHeight =
+      (own.points[k * 3]! - hit.x) * nx + (own.points[k * 3 + 1]! - hit.y) * ny + (own.points[k * 3 + 2]! - hit.z) * nz;
     const nearWall = axisHeight - ownRadius;
     const shortfall = surface - nearWall;
     if (shortfall <= 0) continue;
     const depth = Math.min(1, Math.max(0, (s - nearWall) / (2 * ownRadius)));
     const move = shortfall * (1 - (1 - params.follow) * depth);
-    out[i] = p[0] + n[0] * move;
-    out[i + 1] = p[1] + n[1] * move;
-    out[i + 2] = p[2] + n[2] * move;
+    out[i] = px + nx * move;
+    out[i + 1] = py + ny * move;
+    out[i + 2] = pz + nz * move;
     if (move > maximum) maximum = move;
   }
   return maximum;

@@ -179,10 +179,15 @@ const slingPresent = (scene: SceneState): number => (grown(scene) > 0.001 ? 1 : 
 function leftArtery(scene: SceneState): Centerline | null {
   const g = grown(scene);
   if (g <= 0.001) return null;
+  // Asked for more than once per frame (to draw the artery, and to push its neighbours aside).
+  if (lastArtery && lastArtery.motion === scene.motion && lastArtery.grown === g) return lastArtery.line;
   const whole = lpaShape(scene.motion);
   // Traced from its origin on the right artery (the last point) towards the lung.
-  return g >= 0.999 ? whole : slice(whole, 1 - Math.max(0.03, g), 1, LPA_RINGS);
+  const line = g >= 0.999 ? whole : slice(whole, 1 - Math.max(0.03, g), 1, LPA_RINGS);
+  lastArtery = { motion: scene.motion, grown: g, line };
+  return line;
 }
+let lastArtery: { motion: number; grown: number; line: Centerline } | null = null;
 
 // ── Markers ──────────────────────────────────────────────────────────────────────────────
 /** Point where a vessel that ends inside the trunk-and-right vessel crosses its wall. */

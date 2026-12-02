@@ -120,18 +120,184 @@ export function closestOnPolyline(
   points: readonly Vec3[],
   p: Vec3,
 ): { index: number; t: number; point: MutVec3; distance: number } {
-  let best = { index: 0, t: 0, point: [points[0]![0], points[0]![1], points[0]![2]] as MutVec3, distance: Infinity };
+  // Runs for every vertex near a moving vessel, so it works on plain numbers: no temporary
+  // arrays, and distances are compared squared.
+  const px = p[0];
+  const py = p[1];
+  const pz = p[2];
+  let index = 0;
+  let bestT = 0;
+  let bx = points[0]![0];
+  let by = points[0]![1];
+  let bz = points[0]![2];
+  let best = Infinity;
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i]!;
     const b = points[i + 1]!;
-    const ab = sub(b, a);
-    const denominator = dot(ab, ab);
-    const t = denominator > 1e-18 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / denominator)) : 0;
-    const candidate = add(a, scale(ab, t));
-    const d = distance(candidate, p);
-    if (d < best.distance) best = { index: i, t, point: candidate, distance: d };
+    const ax = a[0];
+    const ay = a[1];
+    const az = a[2];
+    const abx = b[0] - ax;
+    const aby = b[1] - ay;
+    const abz = b[2] - az;
+    const denominator = abx * abx + aby * aby + abz * abz;
+    const t =
+      denominator > 1e-18
+        ? Math.min(1, Math.max(0, ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / denominator))
+        : 0;
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    const cz = az + abz * t;
+    const squared = (cx - px) * (cx - px) + (cy - py) * (cy - py) + (cz - pz) * (cz - pz);
+    if (squared < best) {
+      best = squared;
+      index = i;
+      bestT = t;
+      bx = cx;
+      by = cy;
+      bz = cz;
+    }
   }
-  return best;
+  return { index, t: bestT, point: [bx, by, bz], distance: Math.sqrt(best) };
+}
+
+/**
+ * A polyline prepared for many closest-point queries (one per mesh vertex, every frame).
+ *
+ * Gives the same answer as `closestOnPolyline`, but the segments are grouped into short runs,
+ * each wrapped in a capsule (its chord, fattened by how far the run strays from it), so a
+ * query only looks closely at the runs that could hold the closest point.  The answer to the
+ * last query is left in the public fields, so a query allocates nothing.
+ */
+export class PolylineLookup {
+  /** Segment the closest point is on, and where along it (0…1). */
+  index = 0;
+  t = 0;
+  /** The closest point. */
+  x = 0;
+  y = 0;
+  z = 0;
+  distance = Infinity;
+
+  private readonly segments: number;
+  /** Per segment: start point (3), direction to the end point (3), squared length (1). */
+  private readonly data: Float64Array;
+  private readonly runLength: number;
+  private readonly runs: number;
+  /** Per run: start of its chord (3), direction to the chord's end (3), squared length (1), slack (1). */
+  private readonly capsules: Float64Array;
+  private readonly bounds: Float64Array;
+
+  constructor(points: readonly Vec3[], runLength = 8) {
+    const segments = Math.max(0, points.length - 1);
+    this.segments = segments;
+    this.runLength = runLength;
+    this.data = new Float64Array(segments * 7);
+    for (let i = 0; i < segments; i++) {
+      const a = points[i]!;
+      const b = points[i + 1]!;
+      const abx = b[0] - a[0];
+      const aby = b[1] - a[1];
+      const abz = b[2] - a[2];
+      this.data.set([a[0], a[1], a[2], abx, aby, abz, abx * abx + aby * aby + abz * abz], i * 7);
+    }
+    this.runs = Math.ceil(segments / runLength);
+    this.capsules = new Float64Array(this.runs * 8);
+    this.bounds = new Float64Array(this.runs);
+    for (let run = 0; run < this.runs; run++) {
+      const first = run * runLength;
+      const last = Math.min(segments, first + runLength);
+      const chord = [points[first]!, points[last]!];
+      // No point of the run is further from the chord than its furthest corner is.
+      let stray = 0;
+      for (let i = first + 1; i < last; i++) stray = Math.max(stray, closestOnPolyline(chord, points[i]!).distance);
+      const a = chord[0]!;
+      const ab = sub(chord[1]!, a);
+      // A hair of slack, so rounding can never rule out the run that holds the closest point.
+      this.capsules.set([a[0], a[1], a[2], ab[0], ab[1], ab[2], dot(ab, ab), stray * (1 + 1e-9) + 1e-12], run * 8);
+    }
+  }
+
+  /**
+   * Finds the closest point to (px, py, pz).  With `within`, points at that distance or
+   * further are of no interest: the query then returns false and leaves the fields alone.
+   */
+  query(px: number, py: number, pz: number, within = Infinity): boolean {
+    const { capsules, bounds, runs, data, runLength, segments } = this;
+    // How close each run could possibly come (squared), and which run to try first.
+    let nearest = 0;
+    let nearestBound = Infinity;
+    for (let run = 0, o = 0; run < runs; run++, o += 8) {
+      const ax = capsules[o]!;
+      const ay = capsules[o + 1]!;
+      const az = capsules[o + 2]!;
+      const abx = capsules[o + 3]!;
+      const aby = capsules[o + 4]!;
+      const abz = capsules[o + 5]!;
+      const denominator = capsules[o + 6]!;
+      const t =
+        denominator > 1e-18
+          ? Math.min(1, Math.max(0, ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / denominator))
+          : 0;
+      const dx = px - (ax + abx * t);
+      const dy = py - (ay + aby * t);
+      const dz = pz - (az + abz * t);
+      const gap = Math.sqrt(dx * dx + dy * dy + dz * dz) - capsules[o + 7]!;
+      const bound = gap > 0 ? gap * gap : 0;
+      bounds[run] = bound;
+      if (bound < nearestBound) {
+        nearestBound = bound;
+        nearest = run;
+      }
+    }
+    let best = within * within;
+    if (nearestBound >= best) return false;
+    let found = -1;
+    let foundT = 0;
+    let foundX = 0;
+    let foundY = 0;
+    let foundZ = 0;
+    // The likeliest run first, so that most of the others can be ruled out without a look.
+    for (let visit = -1; visit < runs; visit++) {
+      const run = visit < 0 ? nearest : visit;
+      if (visit >= 0 && (run === nearest || bounds[run]! > best)) continue;
+      const last = Math.min(segments, (run + 1) * runLength);
+      for (let i = run * runLength, o = i * 7; i < last; i++, o += 7) {
+        const ax = data[o]!;
+        const ay = data[o + 1]!;
+        const az = data[o + 2]!;
+        const abx = data[o + 3]!;
+        const aby = data[o + 4]!;
+        const abz = data[o + 5]!;
+        const denominator = data[o + 6]!;
+        const t =
+          denominator > 1e-18
+            ? Math.min(1, Math.max(0, ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / denominator))
+            : 0;
+        const cx = ax + abx * t;
+        const cy = ay + aby * t;
+        const cz = az + abz * t;
+        const squared = (cx - px) * (cx - px) + (cy - py) * (cy - py) + (cz - pz) * (cz - pz);
+        // On an exact tie the earlier segment wins, as in `closestOnPolyline`.
+        if (squared < best || (squared === best && i < found)) {
+          best = squared;
+          found = i;
+          foundT = t;
+          foundX = cx;
+          foundY = cy;
+          foundZ = cz;
+        }
+      }
+    }
+    if (found < 0) return false;
+    this.index = found;
+    this.t = foundT;
+    this.x = foundX;
+    this.y = foundY;
+    this.z = foundZ;
+    this.distance = Math.sqrt(best);
+    return true;
+  }
 }
 
 /** Unit tangents by central differences. */

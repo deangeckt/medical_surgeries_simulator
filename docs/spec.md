@@ -63,6 +63,18 @@ npm run validate:assets   # orientation and content checks
 
 Only the built model (`thorax.glb`, ≈6 MB) is committed and deployed. The 200 MB archives stay on the machine that builds the model; neither the site nor the tests read them. Rebuild only when a manifest or the build script changes, then commit the new `.glb`.
 
+## Keeping it smooth
+
+While the artery moves, every frame re-shapes the structures it presses on: about 38,000 vertices each need the closest point on the artery. That is the expensive part of the page, so three things in `src/viewer/` are written for speed and checked against a plain version by the tests:
+
+- `PolylineLookup` (`geometry/curve.ts`) finds closest points without looking at the whole artery each time. `deform/warp.ts` uses it; the tests compare both deformers with the one-search-per-vertex definition.
+- `deform/normals.ts` recomputes shading normals only for the vertices that can move and their neighbours.
+- The viewer draws everything once behind the loading screen (`warmUp` in `engine/Viewer.ts`), so no shader is built in the middle of the walkthrough.
+
+To measure a change, time `viewer.setScene(procedure.evaluate(u), 'leave')` at a `u` inside steps 4 to 6 through `window.__atlas`. It should stay well under 16 ms. Time it several times: a browser window in the background can run several times slower than one in front.
+
+The camera follows the walkthrough with a short easing, so it glides back if the reader has turned the model. With "reduce motion" set it jumps instead.
+
 ## Deployment
 
 GitHub Pages, through `.github/workflows/deploy.yml`. It runs only when started by hand: `npm run deploy` (needs the GitHub CLI, `gh`) or "Run workflow" on the repository's Actions tab. It publishes what is pushed to `main`, not local changes: it installs, runs the tests, builds, and publishes `dist/`. The built model is committed, so it never downloads the BodyParts3D source data.

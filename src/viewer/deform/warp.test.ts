@@ -111,6 +111,71 @@ describe('directionalPush', () => {
   });
 });
 
+/**
+ * The deformers run for every nearby vertex on every frame, so they are written for speed.
+ * These check them against the plain definitions, one closest-point search per vertex.
+ */
+describe('fast deformers against their definitions', () => {
+  // A bent vessel with a varying radius, and a cloud of points around it.
+  const bent: Centerline = {
+    points: Array.from({ length: 65 }, (_, i) => {
+      const t = i / 64;
+      return [Math.sin(t * 4) * 18, Math.cos(t * 3) * 9, t * 50 - 25] as [number, number, number];
+    }),
+    radii: Array.from({ length: 65 }, (_, i) => 4 + 2 * Math.sin(i / 9)),
+  };
+  const cloud: number[] = [];
+  for (let x = -40; x <= 40; x += 4) for (let y = -30; y <= 30; y += 3.7) for (let z = -45; z <= 45; z += 4.3) cloud.push(x, y, z);
+  const rest = new Float32Array(cloud);
+  const radiusAt = (line: Centerline, hit: { index: number; t: number }) =>
+    line.radii[hit.index]! + (line.radii[hit.index + 1]! - line.radii[hit.index]!) * hit.t;
+
+  it('radialWarp', () => {
+    const out = new Float32Array(rest.length);
+    radialWarp(rest, out, bent, params);
+    let moved = 0;
+    for (let i = 0; i < rest.length; i += 3) {
+      const p = [rest[i]!, rest[i + 1]!, rest[i + 2]!] as const;
+      const hit = closestOnPolyline(bent.points, p);
+      const move = radialRemap(hit.distance, radiusAt(bent, hit), params) - hit.distance;
+      const f = move > 0 ? move / hit.distance : 0;
+      if (f > 0) moved++;
+      for (let axis = 0; axis < 3; axis++) expect(out[i + axis]).toBe(Math.fround(p[axis]! + (p[axis]! - hit.point[axis]!) * f));
+    }
+    expect(moved).toBeGreaterThan(300);
+    expect(moved).toBeLessThan(rest.length / 3 - 300);
+  });
+
+  it('directionalPush', () => {
+    const axis: Centerline = { points: [[-30, 14, -40], [0, 16, 0], [30, 14, 40]], radii: [7, 8, 7] };
+    const push = { direction: [0, 1, 0] as [number, number, number], axis, clearance: 0.4, spread: 1.9, follow: 0.55 };
+    const out = new Float32Array(rest.length);
+    directionalPush(rest, out, bent, push);
+    let moved = 0;
+    for (let i = 0; i < rest.length; i += 3) {
+      const p = [rest[i]!, rest[i + 1]!, rest[i + 2]!] as const;
+      const hit = closestOnPolyline(bent.points, p);
+      const core = radiusAt(bent, hit) + push.clearance;
+      const s = p[1] - hit.point[1];
+      const lateral = Math.hypot(p[0] - hit.point[0], p[2] - hit.point[2]);
+      let move = 0;
+      if (lateral < core * push.spread) {
+        const surface = core * Math.cos((Math.PI * lateral) / (2 * core * push.spread));
+        const own = closestOnPolyline(axis.points, p);
+        const ownRadius = radiusAt(axis, own);
+        const nearWall = own.point[1] - hit.point[1] - ownRadius;
+        const depth = Math.min(1, Math.max(0, (s - nearWall) / (2 * ownRadius)));
+        move = Math.max(0, surface - nearWall) * (1 - (1 - push.follow) * depth);
+      }
+      if (move > 0) moved++;
+      expect(out[i]).toBe(rest[i]);
+      expect(out[i + 1]).toBeCloseTo(p[1] + move, 4);
+      expect(out[i + 2]).toBe(rest[i + 2]);
+    }
+    expect(moved).toBeGreaterThan(100);
+  });
+});
+
 describe('withResidual', () => {
   it('keeps the larger of the live push and a fraction of the remembered one', () => {
     const rest = new Float32Array([0, 0, 0, 0, 0, 0]);

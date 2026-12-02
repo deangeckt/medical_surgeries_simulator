@@ -9,7 +9,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { anatomicalToViewer, MM } from '../../regions/thorax/frame.ts';
-import { directionalPush, offsetVessel, radialWarp, withResidual } from '../deform/warp.ts';
+import { normalPatch, updateNormals, type NormalPatch } from '../deform/normals.ts';
+import { directionalPush, offsetVessel, ownAxis, radialWarp, withResidual, type OwnAxis } from '../deform/warp.ts';
 import { closestOnPolyline, type Centerline, type MutVec3, type Vec3 } from '../geometry/curve.ts';
 import { SweptTube } from '../geometry/sweptTube.ts';
 import type { LabelDef, MarkerDef, ProcedureDefinition, SceneState, VesselDef } from '../types.ts';
@@ -66,20 +67,72 @@ interface VesselEntry<Id extends string> {
 
 interface Deformable {
   mesh: THREE.Mesh;
+  position: THREE.BufferAttribute;
+  normal: THREE.BufferAttribute;
+  /** Vertex positions with nothing pressing on the structure. */
   rest: Float32Array;
+  /** The vertices that can ever be pushed. */
   subset: Uint32Array;
+  /** Positions with the vessel where it was found, and the largest push among them. */
   remembered: Float32Array;
+  rememberedReach: number;
+  /** The arrays the mesh is drawn from. */
   live: Float32Array;
+  normals: Float32Array;
+  /** Which normals follow the pushed vertices. */
+  patch: NormalPatch;
+  /** Radius of the bounding sphere at rest. */
+  restRadius: number;
+  /** False while every vertex is at rest, so an untouched structure costs nothing. */
+  displaced: boolean;
   mode: 'radial' | 'directional';
   /** Index into warp.radial or warp.directional. */
   index: number;
   residual: number;
+  /** The structure's own centerline, in viewer units. */
+  axis: Centerline;
+  /** Directional only: where each pushable vertex sits on that centerline. */
+  own: OwnAxis | null;
 }
 
 const toViewerLine = (line: Centerline): Centerline => ({
   points: line.points.map((p) => anatomicalToViewer(p) as MutVec3),
   radii: line.radii.map((r) => r * MM),
 });
+
+/** Sets how see-through a material is; it stops hiding what is behind it below `solidFrom`. */
+function fade(material: THREE.Material, opacity: number, solidFrom: number): void {
+  const transparent = opacity < 0.995;
+  if (material.transparent !== transparent) {
+    material.transparent = transparent;
+    // Solid and see-through surfaces are drawn by different shaders; without this the
+    // renderer keeps whichever one the material used last.
+    material.needsUpdate = true;
+  }
+  material.opacity = opacity;
+  material.depthWrite = opacity >= solidFrom;
+}
+
+/**
+ * Gives a geometry its own plain xyz attribute in place of the loaded one, which may be
+ * packed together with other attributes, so that it can be rewritten in place every frame.
+ */
+function plainAttribute(geometry: THREE.BufferGeometry, name: 'position' | 'normal'): THREE.BufferAttribute {
+  const count = geometry.getAttribute('position').count;
+  const source = geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
+  const array = new Float32Array(count * 3);
+  if (source) {
+    for (let i = 0; i < count; i++) {
+      array[i * 3] = source.getX(i);
+      array[i * 3 + 1] = source.getY(i);
+      array[i * 3 + 2] = source.getZ(i);
+    }
+  }
+  const attribute = new THREE.BufferAttribute(array, 3);
+  attribute.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute(name, attribute);
+  return attribute;
+}
 
 export class Viewer<Id extends string> {
   private readonly renderer: THREE.WebGLRenderer;
@@ -110,6 +163,7 @@ export class Viewer<Id extends string> {
   private pointer: { x: number; y: number } | null = null;
   private pointerDown: { x: number; y: number } | null = null;
   private followCamera = true;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private lastOrientation = '';
 
   constructor(
@@ -181,7 +235,10 @@ export class Viewer<Id extends string> {
     if (camera === 'snap') this.followCamera = true;
     if (camera !== 'leave' && this.followCamera) {
       const { position, target } = state.camera;
-      void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], false);
+      // Following is eased: if the reader has turned the model, the camera glides back onto
+      // the walkthrough's path instead of jumping there.
+      const eased = camera === 'follow' && !this.reducedMotion.matches;
+      void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], eased);
     }
     if (this.ready) this.apply(state);
     this.dirty = true;
@@ -453,12 +510,46 @@ export class Viewer<Id extends string> {
         }
       }
       this.ready = true;
+      this.warmUp();
       if (this.current) this.apply(this.current);
       this.dirty = true;
       this.callbacks.onReady();
     } catch (error) {
       this.callbacks.onError(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /**
+   * Draws everything once, solid and see-through, while the loading screen is still up.
+   * A shader is built the first time something is drawn with it, which takes long enough to
+   * stall the picture; without this that would happen in the middle of the walkthrough, the
+   * first time a structure fades or the cut appears.  Only one pixel is actually drawn.
+   */
+  private warmUp(): void {
+    const hidden: THREE.Object3D[] = [];
+    this.scene.traverse((object) => {
+      if (object.visible) return;
+      hidden.push(object);
+      object.visible = true;
+    });
+    // The materials that change between solid and see-through as the walkthrough plays.
+    const fading = new Set<THREE.Material>();
+    for (const entry of this.structures.values()) fading.add(entry.material);
+    for (const vessel of this.vessels) fading.add(vessel.wall).add(vessel.lumen);
+    const flip = () => {
+      for (const material of fading) {
+        material.transparent = !material.transparent;
+        material.needsUpdate = true;
+      }
+    };
+    this.renderer.setScissor(0, 0, 1, 1);
+    this.renderer.setScissorTest(true);
+    this.renderer.render(this.scene, this.camera);
+    flip();
+    this.renderer.render(this.scene, this.camera);
+    flip();
+    this.renderer.setScissorTest(false);
+    for (const object of hidden) object.visible = false;
   }
 
   /** Works out, once, which vertices can ever be pushed, and the indentation to remember. */
@@ -470,64 +561,83 @@ export class Viewer<Id extends string> {
     for (const line of envelope) for (const p of line.points) box.expandByPoint(new THREE.Vector3(p[0], p[1], p[2]));
     box.expandByScalar(reach);
     const remembered = toViewerLine(warp.remembered);
-    const add = (id: Id, mode: Deformable['mode'], index: number) => {
+    const add = (id: Id, mode: Deformable['mode'], index: number, ownLine: Centerline) => {
       const entry = this.structures.get(id);
       if (!entry) return;
-      const attribute = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const live = attribute.array as Float32Array;
+      const geometry = entry.mesh.geometry;
+      const position = plainAttribute(geometry, 'position');
+      const normal = plainAttribute(geometry, 'normal');
+      const live = position.array as Float32Array;
       const rest = live.slice();
       const subset: number[] = [];
       const p = new THREE.Vector3();
-      for (let i = 0; i < rest.length / 3; i++) {
+      for (let i = 0; i < position.count; i++) {
         p.set(rest[i * 3]!, rest[i * 3 + 1]!, rest[i * 3 + 2]!);
         if (!box.containsPoint(p)) continue;
         const point: Vec3 = [p.x, p.y, p.z];
         if (envelope.some((line) => closestOnPolyline(line.points, point).distance < reach)) subset.push(i);
       }
+      // Normals are kept up to date for the pushed vertices only (see deform/normals.ts), so
+      // the whole mesh starts from the same kind of normal.
+      geometry.computeVertexNormals();
+      const corners = geometry.index ? geometry.index.array : Uint32Array.from({ length: position.count }, (_, i) => i);
+      // The loaded bounds describe the structure at rest; the sphere is widened as it is pushed.
+      geometry.boundingBox = null;
+      geometry.computeBoundingSphere();
+      const axis = toViewerLine(ownLine);
       const deformable: Deformable = {
         mesh: entry.mesh,
+        position,
+        normal,
         rest,
         subset: Uint32Array.from(subset),
         remembered: rest.slice(),
+        rememberedReach: 0,
         live,
+        normals: normal.array as Float32Array,
+        patch: normalPatch(corners, position.count, Uint32Array.from(subset)),
+        restRadius: geometry.boundingSphere!.radius,
+        displaced: false,
         mode,
         index,
         residual: warp.residual[id] ?? 0,
+        axis,
+        own: mode === 'directional' ? ownAxis(rest, axis, Uint32Array.from(subset)) : null,
       };
-      this.displace(deformable, remembered, deformable.remembered);
+      deformable.rememberedReach = this.displace(deformable, remembered, deformable.remembered);
       this.deformables.push(deformable);
     };
-    warp.radial.forEach((entry, index) => add(entry.structure, 'radial', index));
-    warp.directional.forEach((entry, index) => add(entry.structure, 'directional', index));
+    warp.radial.forEach((entry, index) => add(entry.structure, 'radial', index, entry.axis));
+    warp.directional.forEach((entry, index) => add(entry.structure, 'directional', index, entry.axis));
   }
 
-  private displace(deformable: Deformable, vessel: Centerline, out: Float32Array): void {
+  /** Writes the pushed positions into `out` and returns the largest push. */
+  private displace(deformable: Deformable, vessel: Centerline, out: Float32Array): number {
     const warp = this.procedure.warp;
     if (deformable.mode === 'radial') {
-      const axis = toViewerLine(warp.radial[deformable.index]!.axis);
-      radialWarp(
+      return radialWarp(
         deformable.rest,
         out,
-        offsetVessel(vessel, axis, warp.offsetMm * MM, 6 * MM),
+        offsetVessel(vessel, deformable.axis, warp.offsetMm * MM, 6 * MM),
         { clearance: warp.clearanceMm * MM, reach: warp.reach },
         deformable.subset,
       );
-    } else {
-      const spec = warp.directional[deformable.index]!;
-      directionalPush(
-        deformable.rest,
-        out,
-        vessel,
-        {
-          direction: spec.direction,
-          axis: toViewerLine(spec.axis),
-          clearance: warp.clearanceMm * MM,
-          spread: spec.spread,
-          follow: spec.follow,
-        },
-        deformable.subset,
-      );
     }
+    const spec = warp.directional[deformable.index]!;
+    return directionalPush(
+      deformable.rest,
+      out,
+      vessel,
+      {
+        direction: spec.direction,
+        axis: deformable.axis,
+        clearance: warp.clearanceMm * MM,
+        spread: spec.spread,
+        follow: spec.follow,
+      },
+      deformable.subset,
+      deformable.own ?? undefined,
+    );
   }
 
   // ── Applying a scene ───────────────────────────────────────────────────────────────────
@@ -541,11 +651,7 @@ export class Viewer<Id extends string> {
         vessel.tube.update(toViewerLine(line));
         vessel.built = true;
       }
-      for (const material of [vessel.wall, vessel.lumen]) {
-        material.opacity = opacity;
-        material.transparent = opacity < 0.995;
-        material.depthWrite = opacity >= 0.5;
-      }
+      for (const material of [vessel.wall, vessel.lumen]) fade(material, opacity, 0.5);
     }
     for (const marker of this.markers) {
       const amount = marker.def.structure && this.hidden.has(marker.def.structure) ? 0 : marker.def.amount(state);
@@ -569,17 +675,22 @@ export class Viewer<Id extends string> {
     const vessel = source ? toViewerLine(source) : null;
     for (const deformable of this.deformables) {
       const { rest, live, subset } = deformable;
+      let furthest = 0;
       if (!vessel) {
+        if (!deformable.displaced) continue;
         for (const index of subset) {
           live[index * 3] = rest[index * 3]!;
           live[index * 3 + 1] = rest[index * 3 + 1]!;
           live[index * 3 + 2] = rest[index * 3 + 2]!;
         }
       } else {
-        this.displace(deformable, vessel, live);
+        furthest = this.displace(deformable, vessel, live);
         if (deformable.residual * residualStrength > 0) {
           withResidual(rest, live, deformable.remembered, deformable.residual * residualStrength, live, subset);
+          furthest = Math.max(furthest, deformable.rememberedReach);
         }
+        // The vessel is nowhere near this structure, now or a moment ago: nothing to redraw.
+        if (furthest === 0 && !deformable.displaced) continue;
         if (strength < 0.999) {
           for (const index of subset) {
             for (let axis = 0; axis < 3; axis++) {
@@ -589,10 +700,12 @@ export class Viewer<Id extends string> {
           }
         }
       }
-      const geometry = deformable.mesh.geometry;
-      geometry.getAttribute('position').needsUpdate = true;
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
+      deformable.displaced = furthest > 0;
+      deformable.position.needsUpdate = true;
+      updateNormals(live, deformable.normals, deformable.patch);
+      deformable.normal.needsUpdate = true;
+      // Frustum culling and picking test this sphere first; widen it by the largest push.
+      deformable.mesh.geometry.boundingSphere!.radius = deformable.restRadius + furthest;
     }
   }
 
@@ -609,9 +722,7 @@ export class Viewer<Id extends string> {
       const opacity = (state.opacity[entry.id] ?? 1) * entry.baseOpacity;
       const visible = opacity > 0.02 && !this.hidden.has(entry.id);
       entry.mesh.visible = visible;
-      entry.material.opacity = opacity;
-      entry.material.transparent = opacity < 0.995;
-      entry.material.depthWrite = opacity >= 0.6;
+      fade(entry.material, opacity, 0.6);
       entry.mesh.renderOrder = opacity < 0.995 ? 2 : 0;
       entry.material.emissive.copy(emissiveFor(entry.id, entry.material.color));
     }
