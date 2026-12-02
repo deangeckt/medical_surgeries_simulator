@@ -28,6 +28,7 @@ pipeline/               Node scripts that build the 3D model from BodyParts3D
   slices.ts, clearance.ts, warp-report.ts, inspect.ts   measuring tools
 src/viewer/             reusable 3D viewer; knows nothing about any procedure
   engine/Viewer.ts        scene, lighting, vessels, picking, camera
+  engine/cameraFollow.ts  the one way the camera is moved to a view
   geometry/               centerline maths, swept tubes
   deform/warp.ts          how neighbours make room for a vessel
   timeline/               step interpolation and playback
@@ -75,7 +76,7 @@ While the artery moves, every frame re-shapes the structures it presses on: abou
 
 To measure a change, time `viewer.setScene(procedure.evaluate(u), 'leave')` at a `u` inside steps 4 to 6 through `window.__atlas`. It should stay well under 16 ms. Time it several times: a browser window in the background can run several times slower than one in front.
 
-The camera follows the walkthrough with a short easing, so it glides back if the reader has turned the model. With "reduce motion" set it jumps instead.
+The camera follows the walkthrough with a short easing, so it glides back if the reader has turned the model. With "reduce motion" set it jumps instead. Every camera move goes through `moveCamera` (`engine/cameraFollow.ts`), which makes the glide take the short way round when a view passes directly behind the patient; its test plays every step transition and checks the camera stays on the scripted path.
 
 ## Deployment
 

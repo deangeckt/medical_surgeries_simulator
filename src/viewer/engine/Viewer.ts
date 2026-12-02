@@ -14,6 +14,7 @@ import { directionalPush, offsetVessel, ownAxis, radialWarp, withResidual, type 
 import { closestOnPolyline, type Centerline, type MutVec3, type Vec3 } from '../geometry/curve.ts';
 import { SweptTube } from '../geometry/sweptTube.ts';
 import type { LabelDef, MarkerDef, ProcedureDefinition, SceneState, VesselDef } from '../types.ts';
+import { moveCamera } from './cameraFollow.ts';
 
 CameraControls.install({ THREE });
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -241,11 +242,10 @@ export class Viewer<Id extends string> {
     this.current = state;
     if (camera === 'snap') this.followCamera = true;
     if (camera !== 'leave' && this.followCamera) {
-      const { position, target } = state.camera;
       // Following is eased: if the reader has turned the model, the camera glides back onto
       // the walkthrough's path instead of jumping there.
       const eased = camera === 'follow' && !this.reducedMotion.matches;
-      void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], eased);
+      moveCamera(this.controls, state.camera, eased);
     }
     if (this.ready) this.apply(state);
     this.dirty = true;
@@ -255,8 +255,7 @@ export class Viewer<Id extends string> {
   resetCamera(): void {
     this.followCamera = true;
     if (!this.current) return;
-    const { position, target } = this.current.camera;
-    void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], true);
+    moveCamera(this.controls, this.current.camera, true);
   }
 
   /** Glides to a named view around the current target without leaving user control. */
@@ -265,15 +264,12 @@ export class Viewer<Id extends string> {
     const distance = 0.62;
     const length = Math.hypot(direction[0], direction[1], direction[2]) || 1;
     this.followCamera = false;
-    void this.controls.setLookAt(
+    const position: Vec3 = [
       target[0] + (direction[0] / length) * distance,
       target[1] + (direction[1] / length) * distance,
       target[2] + (direction[2] / length) * distance,
-      target[0],
-      target[1],
-      target[2],
-      true,
-    );
+    ];
+    moveCamera(this.controls, { position, target }, true);
   }
 
   setHoverEnabled(enabled: boolean): void {
