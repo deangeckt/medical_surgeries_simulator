@@ -19,7 +19,7 @@ const LAZY_PAGES = Object.fromEntries(Object.entries(PAGES).map(([id, load]) => 
 const KNOWN = CATALOG.map((entry) => entry.id).filter((id) => id in PAGES);
 
 /** Starts fetching a walkthrough's code early, e.g. when the pointer rests on its card. */
-export const preloadProcedure = (id: string): void => void PAGES[id]?.();
+const preloadProcedure = (id: string): void => void PAGES[id]?.();
 
 const subscribe = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange);

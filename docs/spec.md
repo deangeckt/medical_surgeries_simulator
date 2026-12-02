@@ -1,5 +1,12 @@
 # How it is put together
 
+## Pages
+
+- **Home** (`#/`): the procedures as cards (picture, what the condition is, what the operation does, review status), then an About section. The button at the top right switches between the dark and light screen.
+- **Walkthrough** (`#/pa-sling/1`): the 3D viewer. The site name at the top left goes back home.
+
+`src/Site.tsx` picks the page from the address. Walkthroughs are loaded on demand, so the home page arrives without the 3D viewer and three.js.
+
 ## Controls
 
 - **Arrows / space** step through and play the walkthrough; the bar at the bottom scrubs through it.
@@ -24,16 +31,21 @@ src/viewer/             reusable 3D viewer; knows nothing about any procedure
   timeline/               step interpolation and playback
   types.ts                the contract a procedure fulfils
 src/regions/thorax/     the chest: structure names, descriptions, links, colours, coordinate frame
+src/procedures/catalog.ts  the procedures on the home page (words and picture only, no 3D code)
 src/procedures/pa-sling/
   vessels.ts              centerlines of the pulmonary arteries (normal, sling, repaired)
   motion.ts               shape of the left pulmonary artery at every moment
   procedure.ts            steps, cameras, markers
-  content.en.ts           the words
+  content.en.ts           the words, including the home page card and the review status
   sources.ts              references
   __tests__/              the anatomical and physical claims, as tests
-src/ui/, src/state/     interface and app state
+src/Site.tsx            home page or walkthrough, from the address
+src/App.tsx             the walkthrough page
+src/ui/Home.tsx, home.css  the home page
+src/ui/, src/state/     interface and app state (state/theme.ts: dark or light screen)
 docs/medical-accuracy.md  what is checked, what is assumed, questions for a clinician
 public/ATTRIBUTION.md     licence, credits and every change made to the source data
+public/images/          home page card pictures (renders of the model)
 ```
 
 ## Coordinates
@@ -61,8 +73,16 @@ The site is served from a sub-path (`/medical_surgeries_simulator/`). Keep asset
 
 A procedure is a folder under `src/procedures/` exporting a `ProcedureDefinition` (`src/viewer/types.ts`): steps with text and camera, vessels drawn from centerlines, markers, and which structures a vessel pushes aside. A new body region needs a manifest in `pipeline/manifest/` and a folder under `src/regions/`.
 
+To list it on the home page:
+
+1. Add its card text (`CARD`) and review status (`REVIEW`) to its `content.en.ts`, and an entry in `src/procedures/catalog.ts`.
+2. Add a loader for its page to `PAGES` in `src/Site.tsx`. An entry without one is not linked.
+3. Add a card picture, 960 × 600, to `public/images/`. The current one was rendered from the model in the dev server: the walkthrough's canvas drawn with a transparent background and cropped (see Developer aids), so the card's own backdrop shows through in either screen.
+
 Known shortcuts to remove when that happens: `App.tsx` imports the one procedure directly, and the viewer imports the thorax coordinate frame.
 
 ## Developer aids
 
 `?dev` in the address overlays the BodyParts3D pulmonary artery meshes as wireframes, for checking the drawn vessels against them.
+
+In the dev server, `window.__atlas` exposes the viewer, the store and the procedure, and posting a data-URL image to `/__shot?name=foo` saves it as `.cache/shots/foo.jpg`. The bytes are written as sent, whatever the extension says: a WebP stays a WebP.

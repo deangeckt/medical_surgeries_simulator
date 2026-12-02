@@ -21,11 +21,11 @@ export interface StepCopy {
 export const PROCEDURE_TITLE = 'Pulmonary artery sling repair';
 
 /** Whether a clinician has checked this walkthrough. Shown on the home page card and in the viewer. */
-export const REVIEW = {
+export const REVIEW: { status: 'unreviewed' | 'reviewed'; note: string; updated: string } = {
   status: 'unreviewed',
   note: 'Not yet reviewed by a clinician. Built from published descriptions; open questions are listed in docs/medical-accuracy.md.',
   updated: '2026-12-02',
-} as const;
+};
 
 /** The card on the home page: what the condition is and what the operation does, in two or three lines each. */
 export const CARD = {

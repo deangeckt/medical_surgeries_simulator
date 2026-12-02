@@ -273,6 +273,9 @@ export class Viewer<Id extends string> {
     });
     this.scene.environment?.dispose();
     this.renderer.dispose();
+    // Hand the WebGL context back now: browsers cap live contexts, and a reader going back
+    // and forth between the home page and a walkthrough creates a new one each time.
+    this.renderer.forceContextLoss();
     element.remove();
     this.labelLayer.remove();
   }
