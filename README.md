@@ -2,7 +2,7 @@
 
 Interactive 3D explanations of surgical procedures, for people without medical training. So far: repair of a **pulmonary artery sling**.
 
-**Try it online: <https://deangeckt.github.io/medical_surgeries_simulator/>**
+**[Try it online](https://deangeckt.github.io/medical_surgeries_simulator/)**
 
 > **Educational illustration, not medical advice.** The anatomy is a generic adult body, the abnormal artery is drawn from published descriptions, and the model has **not been reviewed by a clinician**. See [`docs/medical-accuracy.md`](docs/medical-accuracy.md).
 
