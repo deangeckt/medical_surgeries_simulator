@@ -1,0 +1,25 @@
+{
+  "region": "thorax",
+  "source": "BodyParts3D 4.0",
+  "comment": "Each structure lists the BodyParts3D element files it is built from. 'expect' is checked against the English name in every OBJ header, so a wrong id fails the build instead of silently showing the wrong organ. Roles: anatomy = drawn and hoverable; context = drawn faintly; reference = never drawn on the site, used only to fit and check the procedural pulmonary arteries.",
+  "originMm": [0,-105,1260],
+  "refine": {"maxEdgeMm":1.5,"boxMm":[[-36,-112,1258],[56,-56,1314]]},
+  "structures": [
+    {"id":"trachea","role":"anatomy","fma":"FMA7394","elements":["FJ2541"],"expect":"Trachea","deformable":true},
+    {"id":"right_main_bronchus","role":"anatomy","fma":"FMA7395","elements":["FJ2539"],"expect":"Right main bronchus","deformable":true},
+    {"id":"left_main_bronchus","role":"anatomy","fma":"FMA7396","elements":["FJ2450"],"expect":"Left main bronchus","deformable":true},
+    {"id":"esophagus","role":"anatomy","fma":"FMA7131","elements":["FJ2563"],"expect":"Esophagus","deformable":true},
+    {"id":"ascending_aorta","role":"anatomy","fma":"FMA3736","elements":["FJ3413"],"expect":"Ascending aorta"},
+    {"id":"aortic_arch","role":"anatomy","fma":"FMA3768","elements":["FJ3411"],"expect":"Arch of aorta","deformable":true},
+    {"id":"descending_aorta","role":"anatomy","fma":"FMA87217","elements":["FJ1931"],"expect":"Descending thoracic aorta","deformable":true},
+    {"id":"superior_vena_cava","role":"anatomy","fma":"FMA4720","elements":["FJ3645"],"expect":"Superior vena cava"},
+    {"id":"heart","role":"anatomy","fma":"FMA7088","elements":["FJ2428","FJ2438","FJ2439"],"expect":["Wall of ventricle","Wall of left atrium","Wall of right atrium"]},
+    {"id":"ref_pulmonary_trunk","role":"reference","fma":"FMA8612","elements":["FJ2966"],"expect":"Pulmonary trunk"},
+    {"id":"ref_right_pulmonary_artery","role":"reference","fma":"FMA50872","elements":["FJ3019"],"expect":"Right pulmonary artery"},
+    {"id":"ref_left_pulmonary_artery","role":"reference","fma":"FMA50873","elements":["FJ2924"],"expect":"Left pulmonary artery"},
+    {"id":"right_lung_arteries","role":"context","fma":"FMA67994","fromConcept":"FMA67994","expectPattern":"arter"},
+    {"id":"left_lung_arteries","role":"context","fma":"FMA67995","fromConcept":"FMA67995","expectPattern":"arter"},
+    {"id":"right_lung_airways","role":"context","fma":"FMA7309","fromConcept":"FMA7309","nameFilter":"bronch","expectPattern":"bronch"},
+    {"id":"left_lung_airways","role":"context","fma":"FMA7310","fromConcept":"FMA7310","nameFilter":"bronch","expectPattern":"bronch"}
+  ]
+}

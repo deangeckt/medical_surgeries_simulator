@@ -1,0 +1,368 @@
+/* Two screens, chosen by the reader (data-theme on <html>):
+   dark  — near-black operating-theatre stage so tissue colours carry (the default);
+   light — pale studio stage.
+   Smoked- or frosted-glass panels, warm amber accent.  Space Grotesk headings, DM Sans text. */
+:root {
+  --stage: #0b1016;
+  --stage-glow: #18222d;
+  --ink: #e9eef3;
+  --ink-soft: #a9b4c0;
+  --ink-faint: #74808d;
+  --heading: #f6f8fa;
+  --accent: #f4b65a;          /* accent as text or outline */
+  --accent-fill: #f4b65a;     /* accent as a filled surface */
+  --accent-ink: #1b1305;      /* text on an accent fill */
+  --accent-soft: rgba(244, 182, 90, 0.14);
+  --accent-line: rgba(244, 182, 90, 0.5);
+  --problem: #ff8a73;
+  --card: rgba(18, 25, 33, 0.78);
+  --card-solid: #131b24;
+  --raised: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.1);
+  --track: #3a4653;
+  --knob: #e9eef3;
+  --chip: #2c3742;
+  --vignette: rgba(0, 0, 0, 0.35);
+  --backdrop: rgba(4, 7, 10, 0.62);
+  --veil: rgba(11, 16, 22, 0.75);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px rgba(0, 0, 0, 0.35);
+  --radius: 14px;
+  --gap: 14px;
+  --font-text: 'DM Sans Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-heading: 'Space Grotesk Variable', var(--font-text);
+  font-family: var(--font-text);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme='light'] {
+  --stage: #e9ecee;
+  --stage-glow: #fbfcfc;
+  --ink: #20262d;
+  --ink-soft: #56616c;
+  --ink-faint: #818c97;
+  --heading: #131c25;
+  --accent: #9a5a00;
+  --accent-fill: #eda63f;
+  --accent-ink: #1b1305;
+  --accent-soft: rgba(237, 166, 63, 0.18);
+  --accent-line: rgba(154, 90, 0, 0.45);
+  --problem: #c2331c;
+  --card: rgba(255, 255, 255, 0.86);
+  --card-solid: #ffffff;
+  --raised: rgba(32, 38, 45, 0.05);
+  --line: rgba(32, 38, 45, 0.13);
+  --track: #c5ccd2;
+  --knob: #ffffff;
+  --chip: #dde2e6;
+  --vignette: rgba(32, 38, 45, 0.1);
+  --backdrop: rgba(32, 38, 45, 0.32);
+  --veil: rgba(233, 236, 238, 0.78);
+  --shadow: 0 1px 2px rgba(32, 38, 45, 0.06), 0 10px 30px rgba(32, 38, 45, 0.1);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--stage); overflow: hidden; }
+h1, h2, h3, p, ul, ol { margin: 0; }
+h1, h2, h3 { font-family: var(--font-heading); }
+ul, ol { padding: 0; list-style: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: var(--accent); text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+.app { position: fixed; inset: 0; }
+/* The canvas is transparent; this glow behind it lifts the model off the background. */
+.stage {
+  position: absolute; inset: 0;
+  background: radial-gradient(ellipse 70% 75% at 55% 46%, var(--stage-glow) 0%, var(--stage) 72%);
+}
+.stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 55% 45%, transparent 60%, var(--vignette) 100%);
+}
+
+/* Labels pinned to the model */
+.callouts { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.callout { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: opacity 0.12s linear; }
+.callout-dot {
+  position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--tone); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 30%, transparent);
+}
+.callout-line { position: absolute; left: 0; top: -0.75px; height: 1.5px; background: var(--tone); transform-origin: 0 50%; opacity: 0.85; }
+.callout-box {
+  position: absolute; left: 0; top: 0; width: max-content; max-width: 220px; padding: 6px 10px;
+  font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--heading);
+  background: var(--card-solid); border: 1px solid var(--tone); border-radius: 9px; box-shadow: var(--shadow);
+}
+.callout-normal { --tone: var(--ink-soft); }
+.callout-problem { --tone: var(--problem); }
+
+.card {
+  position: absolute;
+  background: var(--card);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.eyebrow {
+  font-family: var(--font-heading);
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent);
+}
+.quiet { color: var(--ink-soft); font-size: 13px; }
+
+/* Left column: title, then the step text */
+.left-column {
+  position: absolute; top: var(--gap); left: var(--gap); bottom: 136px; width: 360px;
+  display: flex; flex-direction: column; gap: var(--gap); pointer-events: none;
+}
+.left-column > .card { position: relative; pointer-events: auto; }
+/* The site's name, in its own box above the operation's */
+.brand { flex: none; display: flex; align-items: center; gap: 11px; padding: 10px 14px; }
+.logo { flex: none; display: block; }
+.brand-name { font-family: var(--font-heading); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); }
+/* In the walkthrough the brand box links back to the list of procedures. */
+a.brand { text-decoration: none; transition: border-color 0.15s; }
+a.brand:hover { border-color: var(--accent-line); }
+.title-card { flex: none; padding: 14px 18px 16px; }
+.title-card h1 { font-size: 21px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); line-height: 1.2; }
+.badge {
+  display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 4px 11px 4px 9px;
+  border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft);
+  color: var(--accent); font-size: 12px; font-weight: 600;
+}
+.badge:hover { filter: brightness(1.12); }
+.badge-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+.step-panel {
+  min-height: 0; padding: 16px 18px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  scrollbar-width: thin;
+}
+.step-panel .eyebrow { color: var(--ink-faint); }
+.step-panel h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; color: var(--heading); }
+.note {
+  font-size: 13px; color: var(--ink-soft); background: var(--raised);
+  border-left: 2px solid var(--accent-line); border-radius: 0 8px 8px 0; padding: 7px 10px;
+}
+.sources { font-size: 13px; }
+.sources summary { cursor: pointer; color: var(--ink-soft); padding: 2px 0; }
+.sources summary:hover { color: var(--ink); }
+.sources ul { margin-top: 6px; display: grid; gap: 6px; }
+.sources li { padding-left: 12px; border-left: 2px solid var(--line); }
+
+/* Controls */
+.controls {
+  top: var(--gap); right: var(--gap); width: 276px; padding: 12px 14px; display: grid; gap: 10px;
+  max-height: calc(100% - 176px); overflow-y: auto; scrollbar-width: thin;
+}
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.switch-label { display: block; font-weight: 600; font-size: 14px; }
+.switch-hint { display: block; font-size: 12px; color: var(--ink-soft); }
+input[role='switch'] {
+  appearance: none; flex: none; width: 38px; height: 22px; border-radius: 999px; background: var(--track);
+  position: relative; cursor: pointer; transition: background 0.15s; margin: 0;
+}
+input[role='switch']::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--knob); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); transition: transform 0.15s;
+}
+input[role='switch']:checked { background: var(--accent-fill); }
+input[role='switch']:checked::after { transform: translateX(16px); background: #fff; }
+.view-row { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.chip-button {
+  border: 1px solid var(--line); background: var(--raised); border-radius: 999px; padding: 4px 11px; font-size: 13px;
+}
+.chip-button:hover { border-color: var(--accent); color: var(--accent); }
+.text-button, .link-button {
+  border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; font-weight: 600; text-align: left;
+}
+.text-button:hover, .link-button:hover { text-decoration: underline; }
+
+/* List of parts in groups; every part and every group has its own show/hide switch */
+.parts-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.part-group { display: grid; gap: 2px; }
+.group-head { display: flex; align-items: center; gap: 6px; }
+.group-name {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; text-align: left;
+  padding: 3px 2px; font-family: var(--font-heading); font-size: 11.5px; font-weight: 600; letter-spacing: 0.09em;
+  text-transform: uppercase; color: var(--ink-faint);
+}
+.group-name:hover { color: var(--accent); }
+.caret { width: 10px; font-size: 10px; }
+.group-count { font-family: var(--font-text); letter-spacing: 0; font-weight: 500; color: var(--ink-faint); }
+.structure-list { display: grid; gap: 1px; }
+.structure-list li { display: flex; align-items: center; gap: 6px; border-radius: 8px; scroll-margin: 8px; }
+.structure-list li:hover, .structure-list li.part-pointed { background: var(--raised); }
+/* The part last clicked on the model (or in this list) */
+.structure-list li.part-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.structure-list li.part-selected .part-name { color: var(--heading); font-weight: 600; }
+.part-name {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left;
+  padding: 3px 6px; border-radius: 8px; font-size: 13px;
+}
+.part-name:hover { color: var(--accent); }
+.part-off .part-name { color: var(--ink-faint); text-decoration: line-through; }
+.part-off .swatch { opacity: 0.35; }
+.part-switch { transform: scale(0.78); transform-origin: right center; margin-right: 4px !important; }
+.swatch { flex: none; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }
+
+/* Timeline */
+.timeline {
+  left: 50%; bottom: 52px; transform: translateX(-50%); width: min(860px, calc(100% - 2 * var(--gap)));
+  padding: 10px 16px 10px 12px; display: flex; align-items: center; gap: 14px;
+}
+.timeline-buttons { display: flex; align-items: center; gap: 6px; }
+.icon-button {
+  width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--raised);
+}
+.icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.icon-button svg .filled { fill: currentColor; stroke: none; }
+.icon-button.primary { width: 42px; height: 42px; background: var(--accent-fill); color: var(--accent-ink); border-color: var(--accent-fill); }
+.icon-button:disabled { opacity: 0.3; cursor: default; }
+.icon-button:not(:disabled):hover { border-color: var(--accent); }
+.icon-button.primary:hover { filter: brightness(1.08); }
+.timeline-track { flex: 1; min-width: 0; }
+.timeline-track input[type='range'] {
+  appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer; display: block;
+}
+.timeline-track input[type='range']::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--accent-fill) var(--fill), var(--track) var(--fill));
+}
+.timeline-track input[type='range']::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
+.timeline-track input[type='range']::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent-fill); }
+.timeline-track input[type='range']::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+  background: var(--card-solid); border: 2px solid var(--accent-fill); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.timeline-track input[type='range']::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--card-solid); border: 2px solid var(--accent-fill);
+}
+.timeline-steps { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0 -8px; }
+.timeline-steps li { display: flex; min-width: 0; }
+.timeline-steps li:first-child { justify-content: flex-start; }
+.timeline-steps li:last-child { justify-content: flex-end; }
+.timeline-steps li:not(:first-child):not(:last-child) { justify-content: center; }
+.timeline-steps button {
+  border: 0; background: none; padding: 2px 6px; border-radius: 8px; font-size: 12px; color: var(--ink-faint);
+  display: flex; align-items: center; gap: 5px; white-space: nowrap; max-width: 100%;
+}
+.timeline-steps .step-number {
+  flex: none; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 10.5px; font-weight: 700; background: var(--chip); color: var(--ink-soft);
+}
+.timeline-steps .step-name { overflow: hidden; text-overflow: ellipsis; }
+.timeline-steps .done .step-number { background: var(--accent-soft); color: var(--accent); }
+.timeline-steps .current { color: var(--heading); font-weight: 600; }
+.timeline-steps .current .step-number { background: var(--accent-fill); color: var(--accent-ink); }
+.timeline-steps button:hover { color: var(--accent); }
+
+/* Orientation */
+.orientation {
+  right: var(--gap); bottom: 52px; padding: 7px 12px; font-size: 12.5px; display: grid; gap: 1px; text-align: right;
+  border-radius: 12px;
+}
+.orientation-from { font-weight: 600; color: var(--heading); }
+.orientation-side { color: var(--ink-soft); }
+
+/* Hover card */
+.hover-card { width: 300px; padding: 12px 14px; display: grid; gap: 7px; z-index: 5; pointer-events: none; font-size: 13.5px; }
+.hover-card.pinned { pointer-events: auto; border-color: var(--accent-line); background: var(--card-solid); }
+/* Opened from the list of parts: sits beside the controls, not over them. */
+.hover-card.docked { right: calc(2 * var(--gap) + 276px); top: var(--gap); left: auto; }
+.hover-head { display: flex; align-items: center; gap: 8px; }
+.hover-head h3 { font-size: 15.5px; font-weight: 600; color: var(--heading); flex: 1; }
+.hover-head .also { font-weight: 400; color: var(--ink-soft); font-family: var(--font-text); }
+.close {
+  border: 0; background: none; font-size: 20px; line-height: 1; width: 26px; height: 26px; border-radius: 50%;
+  color: var(--ink-soft); flex: none;
+}
+.close:hover { background: var(--raised); color: var(--ink); }
+.hover-card a { font-weight: 600; }
+.hover-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* Footer: only the About button */
+.footer {
+  position: absolute; left: 0; right: 0; bottom: 12px; display: flex; justify-content: center; pointer-events: none;
+}
+.about-button {
+  pointer-events: auto; border: 1px solid var(--line); background: var(--card); color: var(--ink-soft);
+  border-radius: 999px; padding: 5px 14px; font-size: 12.5px; font-weight: 600;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+.about-button:hover { color: var(--accent); border-color: var(--accent); }
+
+/* About dialog */
+.modal-backdrop {
+  position: absolute; inset: 0; background: var(--backdrop); display: grid; place-items: center; z-index: 10; padding: 16px;
+}
+.modal {
+  position: relative; width: min(700px, 100%); max-height: 100%; overflow-y: auto; padding: 24px 28px 26px;
+  display: grid; gap: 9px; background: var(--card-solid); scrollbar-width: thin;
+}
+.modal > .close { position: absolute; top: 12px; right: 12px; }
+.modal h2 { font-size: 22px; color: var(--heading); font-weight: 600; letter-spacing: -0.015em; }
+.modal .lead { color: var(--ink); background: var(--accent-soft); border-left: 2px solid var(--accent-fill); border-radius: 0 8px 8px 0; padding: 10px 12px; }
+.modal h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent); margin-top: 10px; font-weight: 600; }
+.modal ul { display: grid; gap: 8px; }
+.modal li { padding-left: 14px; position: relative; color: var(--ink-soft); }
+.modal li strong { color: var(--ink); }
+.modal li::before { content: ''; position: absolute; left: 0; top: 0.65em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-fill); }
+.modal p { color: var(--ink-soft); }
+.source-list { font-size: 13px; }
+
+/* Loading */
+.loading {
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center;
+  color: var(--ink-soft); pointer-events: none; background: var(--veil);
+}
+.loading-bar { width: 220px; height: 4px; background: var(--chip); border-radius: 2px; overflow: hidden; }
+.loading-bar div { height: 100%; background: var(--accent-fill); transition: width 0.2s; }
+
+/* Narrower screens: step names collapse to numbers */
+@media (max-width: 1100px) {
+  .timeline-steps .step-name { display: none; }
+  .timeline-steps .current .step-name { display: inline; }
+}
+
+/* Phones: title on top, step text as a sheet above the controls */
+@media (max-width: 760px) {
+  :root { --gap: 8px; font-size: 14px; }
+  .left-column { display: contents; }
+  .left-column > .card { position: absolute; }
+  .brand { top: var(--gap); left: var(--gap); right: var(--gap); padding: 6px 10px; }
+  .brand .logo { width: 26px; height: 26px; }
+  .brand-name { font-size: 16px; }
+  .title-card { top: 54px; left: var(--gap); right: var(--gap); padding: 10px 12px; }
+  .title-card h1 { font-size: 17px; }
+  .badge { margin-top: 6px; font-size: 11px; padding: 2px 8px 2px 6px; }
+  .controls { top: 130px; width: 200px; padding: 8px 10px; gap: 7px; max-height: 38%; }
+  .switch-hint { display: none; }
+  .chip-button { padding: 2px 8px; font-size: 12px; }
+  .step-panel {
+    top: auto; bottom: 118px; left: var(--gap); right: var(--gap); width: auto; max-height: 34%;
+    padding: 12px 14px;
+  }
+  .step-panel h2 { font-size: 17px; }
+  .timeline { bottom: 46px; padding: 8px 10px; gap: 8px; }
+  .icon-button { width: 34px; height: 34px; }
+  .icon-button.primary { width: 38px; height: 38px; }
+  .orientation { top: 130px; bottom: auto; left: var(--gap); right: auto; text-align: left; }
+  .hover-card, .hover-card.docked { left: var(--gap); right: var(--gap); top: auto; bottom: 118px; width: auto; z-index: 6; }
+  .callout-box { max-width: 150px; font-size: 12px; }
+  .footer { bottom: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.cache/
+*.log
+.vite/
+.DS_Store
+Thumbs.db

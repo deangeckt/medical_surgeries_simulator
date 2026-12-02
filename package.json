@@ -1,0 +1,51 @@
+{
+  "name": "surgery-atlas",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Interactive 3D visualisations of surgical procedures. v1: pulmonary artery sling repair.",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "deploy": "gh workflow run deploy.yml --ref main",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "assets:fetch": "tsx pipeline/fetch-bp3d.ts",
+    "assets:build": "tsx pipeline/build-region.ts",
+    "assets:landmarks": "tsx pipeline/extract-landmarks.ts",
+    "assets": "npm run assets:fetch && npm run assets:build && npm run assets:landmarks",
+    "validate:assets": "vitest run src/procedures/pa-sling/__tests__/data.test.ts",
+    "inspect:slices": "tsx pipeline/slices.ts",
+    "inspect:clearance": "tsx pipeline/clearance.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
+    "camera-controls": "^3.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "fflate": "^0.8.3",
+    "meshoptimizer": "^1.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

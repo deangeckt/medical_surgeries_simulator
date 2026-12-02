@@ -1,0 +1,740 @@
+/**
+ * The 3D engine: loads a region model, draws vessels from centerlines, pushes neighbouring
+ * structures aside, and reports what the pointer is over.  It is driven entirely by
+ * `setScene(SceneState)`; it keeps no notion of steps and imports nothing from a procedure.
+ */
+import CameraControls from 'camera-controls';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { anatomicalToViewer, MM } from '../../regions/thorax/frame.ts';
+import { directionalPush, offsetVessel, radialWarp, withResidual } from '../deform/warp.ts';
+import { closestOnPolyline, type Centerline, type MutVec3, type Vec3 } from '../geometry/curve.ts';
+import { SweptTube } from '../geometry/sweptTube.ts';
+import type { LabelDef, MarkerDef, ProcedureDefinition, SceneState, VesselDef } from '../types.ts';
+
+CameraControls.install({ THREE });
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+
+export interface StructureStyle {
+  color: string;
+  context?: boolean;
+}
+
+export interface ViewerColors {
+  hover: string;
+  lumen: string;
+  suture: string;
+  patch: string;
+}
+
+export interface Orientation {
+  /** Where the viewer is standing relative to the patient. */
+  from: 'the front' | 'behind' | 'the left side' | 'the right side' | 'above' | 'below';
+  /** Which side of the screen the patient's left is on, when that is meaningful. */
+  patientLeft: 'screen-left' | 'screen-right' | null;
+}
+
+export interface ViewerCallbacks<Id extends string> {
+  onHover: (hit: { id: Id; x: number; y: number } | null) => void;
+  onPick: (hit: { id: Id; x: number; y: number } | null) => void;
+  onUserCamera: () => void;
+  onOrientation: (orientation: Orientation) => void;
+  onProgress: (fraction: number) => void;
+  onReady: () => void;
+  onError: (message: string) => void;
+}
+
+interface StructureEntry<Id extends string> {
+  id: Id;
+  mesh: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
+  baseOpacity: number;
+  context: boolean;
+}
+
+interface VesselEntry<Id extends string> {
+  def: VesselDef<Id>;
+  tube: SweptTube;
+  mesh: THREE.Mesh;
+  wall: THREE.MeshStandardMaterial;
+  lumen: THREE.MeshStandardMaterial;
+  built: boolean;
+}
+
+interface Deformable {
+  mesh: THREE.Mesh;
+  rest: Float32Array;
+  subset: Uint32Array;
+  remembered: Float32Array;
+  live: Float32Array;
+  mode: 'radial' | 'directional';
+  /** Index into warp.radial or warp.directional. */
+  index: number;
+  residual: number;
+}
+
+const toViewerLine = (line: Centerline): Centerline => ({
+  points: line.points.map((p) => anatomicalToViewer(p) as MutVec3),
+  radii: line.radii.map((r) => r * MM),
+});
+
+export class Viewer<Id extends string> {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(28, 1, 0.01, 10);
+  private readonly controls: CameraControls;
+  private readonly timer = new THREE.Timer();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly structures = new Map<Id, StructureEntry<Id>>();
+  private readonly vessels: VesselEntry<Id>[] = [];
+  private readonly markers: Array<{ def: MarkerDef<Id>; group: THREE.Group; materials: THREE.Material[] }> = [];
+  private readonly deformables: Deformable[] = [];
+  private readonly references: THREE.Mesh[] = [];
+  private readonly resizeObserver: ResizeObserver;
+  private readonly hoverColor: THREE.Color;
+  private frame = 0;
+  private dirty = true;
+  private disposed = false;
+  private ready = false;
+  private current: SceneState<Id> | null = null;
+  private lastWarpKey = '';
+  private hoverEnabled = true;
+  private readonly hidden = new Set<Id>();
+  private readonly labelLayer = document.createElement('div');
+  private readonly labels: Array<{ def: LabelDef<Id>; root: HTMLDivElement; line: HTMLDivElement; box: HTMLDivElement }> = [];
+  private contextOpacity = 0.13;
+  private hovered: Id | null = null;
+  private pointer: { x: number; y: number } | null = null;
+  private pointerDown: { x: number; y: number } | null = null;
+  private followCamera = true;
+  private lastOrientation = '';
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly procedure: ProcedureDefinition<Id>,
+    private readonly styles: Record<Id, StructureStyle>,
+    private readonly colors: ViewerColors,
+    private readonly callbacks: ViewerCallbacks<Id>,
+    private readonly options: { showReference?: boolean } = {},
+  ) {
+    this.hoverColor = new THREE.Color(colors.hover);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // The stage colour comes from the page behind the canvas.
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.setAttribute('aria-label', '3D model. Drag to rotate, scroll or pinch to zoom.');
+    container.appendChild(this.renderer.domElement);
+
+    // Studio lighting: soft environment, sky/ground fill, warm key, cool rim.  No shadows.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xa7acb2, 0.9));
+    const key = new THREE.DirectionalLight(0xfffaf4, 1.9);
+    key.position.set(-0.4, 0.8, 0.6);
+    const rim = new THREE.DirectionalLight(0xe9f0ff, 1.3);
+    rim.position.set(0.4, 0.4, -0.6);
+    this.scene.add(key, rim);
+
+    this.controls = new CameraControls(this.camera, this.renderer.domElement);
+    this.controls.minDistance = 0.12;
+    this.controls.maxDistance = 1.6;
+    this.controls.smoothTime = 0.12;
+    this.controls.draggingSmoothTime = 0.08;
+    this.controls.dollyToCursor = false;
+    this.controls.addEventListener('controlstart', () => {
+      this.followCamera = false;
+      this.callbacks.onUserCamera();
+    });
+
+    const element = this.renderer.domElement;
+    element.addEventListener('pointermove', this.onPointerMove);
+    element.addEventListener('pointerleave', this.onPointerLeave);
+    element.addEventListener('pointerdown', this.onPointerDown);
+    element.addEventListener('pointerup', this.onPointerUp);
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(container);
+    this.resize();
+
+    this.buildVessels();
+    this.buildMarkers();
+    this.buildLabels();
+    void this.load();
+    this.frame = requestAnimationFrame(this.tick);
+  }
+
+  // ── Public API ─────────────────────────────────────────────────────────────────────────
+
+  /** Draws the given instant.  `camera: 'follow'` moves the camera unless the user took over. */
+  setScene(state: SceneState<Id>, camera: 'follow' | 'snap' | 'leave' = 'follow'): void {
+    this.current = state;
+    if (camera === 'snap') this.followCamera = true;
+    if (camera !== 'leave' && this.followCamera) {
+      const { position, target } = state.camera;
+      void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], false);
+    }
+    if (this.ready) this.apply(state);
+    this.dirty = true;
+  }
+
+  /** Hands the camera back to the walkthrough and glides to the current step's view. */
+  resetCamera(): void {
+    this.followCamera = true;
+    if (!this.current) return;
+    const { position, target } = this.current.camera;
+    void this.controls.setLookAt(position[0], position[1], position[2], target[0], target[1], target[2], true);
+  }
+
+  /** Glides to a named view around the current target without leaving user control. */
+  lookFrom(direction: Vec3): void {
+    const target = this.current?.camera.target ?? [0, 0, 0];
+    const distance = 0.62;
+    const length = Math.hypot(direction[0], direction[1], direction[2]) || 1;
+    this.followCamera = false;
+    void this.controls.setLookAt(
+      target[0] + (direction[0] / length) * distance,
+      target[1] + (direction[1] / length) * distance,
+      target[2] + (direction[2] / length) * distance,
+      target[0],
+      target[1],
+      target[2],
+      true,
+    );
+  }
+
+  setHoverEnabled(enabled: boolean): void {
+    this.hoverEnabled = enabled;
+    if (!enabled) this.setHovered(null);
+  }
+
+  /** Structures the user has switched off.  They are not drawn and cannot be pointed at. */
+  setHidden(ids: readonly Id[]): void {
+    this.hidden.clear();
+    for (const id of ids) this.hidden.add(id);
+    if (this.hovered !== null && this.hidden.has(this.hovered)) this.hovered = null;
+    if (this.current && this.ready) this.apply(this.current);
+    this.dirty = true;
+  }
+
+  /** How faint the "context" structures are; a dark stage needs them fainter than a light one. */
+  setContextOpacity(opacity: number): void {
+    this.contextOpacity = opacity;
+    for (const entry of this.structures.values()) if (entry.context) entry.baseOpacity = opacity;
+    if (this.current && this.ready) this.applyMaterials(this.current);
+    this.dirty = true;
+  }
+
+  /** Highlights a structure as if it were hovered (used by the keyboard structure list). */
+  setHovered(id: Id | null): void {
+    if (this.hovered === id) return;
+    this.hovered = id;
+    if (this.current && this.ready) this.applyMaterials(this.current);
+    this.dirty = true;
+  }
+
+  /** Renders the current scene and returns it as a JPEG data URL (development aid). */
+  capture(): string {
+    this.controls.update(0);
+    this.renderer.setClearColor(getComputedStyle(document.body).backgroundColor, 1);
+    this.renderer.render(this.scene, this.camera);
+    const image = this.renderer.domElement.toDataURL('image/jpeg', 0.86);
+    this.updateLabels();
+    this.renderer.setClearColor(0x000000, 0);
+    this.dirty = true;
+    return image;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frame);
+    this.resizeObserver.disconnect();
+    const element = this.renderer.domElement;
+    element.removeEventListener('pointermove', this.onPointerMove);
+    element.removeEventListener('pointerleave', this.onPointerLeave);
+    element.removeEventListener('pointerdown', this.onPointerDown);
+    element.removeEventListener('pointerup', this.onPointerUp);
+    this.controls.dispose();
+    this.scene.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.disposeBoundsTree?.();
+        object.geometry.dispose();
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
+      }
+    });
+    this.scene.environment?.dispose();
+    this.renderer.dispose();
+    element.remove();
+    this.labelLayer.remove();
+  }
+
+  // ── Construction ───────────────────────────────────────────────────────────────────────
+
+  private makeMaterial(color: string): THREE.MeshStandardMaterial {
+    return new THREE.MeshStandardMaterial({
+      color,
+      metalness: 0.06,
+      roughness: 0.55,
+      emissive: 0x000000,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  private buildVessels(): void {
+    for (const def of this.procedure.vessels) {
+      const tube = new SweptTube({ rings: def.rings, sides: 28, lumenFraction: def.cutEnd ? 0.72 : 0 });
+      const wall = this.makeMaterial(def.color);
+      const lumen = def.cutEnd ? this.makeMaterial(this.colors.lumen) : wall;
+      const mesh = new THREE.Mesh(tube.geometry, [wall, lumen]);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.userData.vessel = def.key;
+      this.scene.add(mesh);
+      this.vessels.push({ def, tube, mesh, wall, lumen, built: false });
+    }
+  }
+
+  private buildMarkers(): void {
+    for (const def of this.procedure.markers) {
+      const group = new THREE.Group();
+      const materials: THREE.Material[] = [];
+      const radius = def.radiusMm * MM;
+      const thread = new THREE.MeshStandardMaterial({ color: this.colors.suture, roughness: 0.8, transparent: true });
+      materials.push(thread);
+      if (def.kind === 'opening') {
+        const hole = new THREE.MeshBasicMaterial({ color: this.colors.lumen, transparent: true });
+        materials.push(hole);
+        group.add(new THREE.Mesh(new THREE.CircleGeometry(radius * 0.82, 32), hole));
+      } else {
+        if (def.kind === 'closure') {
+          const patch = new THREE.MeshStandardMaterial({ color: this.colors.patch, roughness: 0.7, transparent: true });
+          materials.push(patch);
+          const disc = new THREE.Mesh(new THREE.SphereGeometry(radius, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), patch);
+          disc.scale.set(1, 0.22, 1);
+          disc.rotation.x = Math.PI / 2;
+          group.add(disc);
+        }
+        // Stitches: a ring of short dark marks.
+        const stitches = def.kind === 'closure' ? 12 : 16;
+        const stitch = new THREE.CapsuleGeometry(radius * 0.045, radius * 0.24, 2, 6);
+        for (let i = 0; i < stitches; i++) {
+          const angle = (i / stitches) * Math.PI * 2;
+          const mark = new THREE.Mesh(stitch, thread);
+          mark.position.set(Math.cos(angle) * radius, Math.sin(angle) * radius, def.kind === 'closure' ? radius * 0.05 : 0);
+          mark.rotation.z = angle + Math.PI / 2;
+          if (def.kind === 'suture-ring') mark.rotation.set(Math.PI / 2, 0, 0);
+          group.add(mark);
+        }
+      }
+      const p = anatomicalToViewer(def.position);
+      const n = anatomicalToViewer([
+        def.position[0] + def.normal[0],
+        def.position[1] + def.normal[1],
+        def.position[2] + def.normal[2],
+      ]);
+      const normal = new THREE.Vector3(n[0] - p[0], n[1] - p[1], n[2] - p[2]).normalize();
+      group.position.set(p[0], p[1], p[2]).addScaledVector(normal, def.kind === 'suture-ring' ? 0 : 0.0006);
+      group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      group.visible = false;
+      this.scene.add(group);
+      this.markers.push({ def, group, materials });
+    }
+  }
+
+  /** Labels are ordinary page elements laid over the canvas and moved with the model. */
+  private buildLabels(): void {
+    this.labelLayer.className = 'callouts';
+    this.labelLayer.setAttribute('aria-hidden', 'true');
+    this.container.appendChild(this.labelLayer);
+    for (const def of this.procedure.labels) {
+      const root = document.createElement('div');
+      root.className = `callout callout-${def.tone}`;
+      const dot = document.createElement('div');
+      dot.className = 'callout-dot';
+      const line = document.createElement('div');
+      line.className = 'callout-line';
+      const box = document.createElement('div');
+      box.className = 'callout-box';
+      box.textContent = def.text;
+      root.append(line, dot, box);
+      root.style.display = 'none';
+      this.labelLayer.appendChild(root);
+      this.labels.push({ def, root, line, box });
+    }
+  }
+
+  private updateLabels(): void {
+    const state = this.current;
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    const projected = new THREE.Vector3();
+    for (const label of this.labels) {
+      const amount =
+        state && this.ready && !(label.def.structure && this.hidden.has(label.def.structure)) ? label.def.amount(state) : 0;
+      if (amount < 0.02) {
+        label.root.style.display = 'none';
+        continue;
+      }
+      const p = anatomicalToViewer(label.def.position);
+      projected.set(p[0], p[1], p[2]).project(this.camera);
+      if (projected.z > 1) {
+        label.root.style.display = 'none';
+        continue;
+      }
+      const x = (projected.x * 0.5 + 0.5) * width;
+      const y = (-projected.y * 0.5 + 0.5) * height;
+      const [dx, dy] = label.def.offset;
+      label.root.style.display = '';
+      label.root.style.opacity = String(Math.min(1, amount));
+      label.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      label.line.style.width = `${Math.hypot(dx, dy).toFixed(1)}px`;
+      label.line.style.transform = `rotate(${Math.atan2(dy, dx).toFixed(4)}rad)`;
+      // The text box hangs off the far end of the line, on the side the line points to.
+      label.box.style.transform = `translate(${dx}px, ${dy}px) translate(${dx < 0 ? '-100%' : '0'}, -50%)`;
+    }
+  }
+
+  private async load(): Promise<void> {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(this.procedure.modelUrl, (event) => {
+        if (event.total > 0) this.callbacks.onProgress(event.loaded / event.total);
+      });
+      if (this.disposed) return;
+      const meshes: THREE.Mesh[] = [];
+      gltf.scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) meshes.push(object);
+      });
+      for (const mesh of meshes) {
+        const extras = (mesh.userData.id ? mesh.userData : (mesh.parent?.userData ?? {})) as {
+          id?: string;
+          role?: string;
+        };
+        const id = (extras.id ?? mesh.name) as Id;
+        mesh.removeFromParent();
+        mesh.matrixAutoUpdate = false;
+        if (extras.role === 'reference') {
+          if (!this.options.showReference) continue;
+          mesh.material = new THREE.MeshBasicMaterial({ color: 0x111111, wireframe: true, transparent: true, opacity: 0.25 });
+          this.scene.add(mesh);
+          this.references.push(mesh);
+          continue;
+        }
+        const style = this.styles[id];
+        if (!style) continue;
+        const material = this.makeMaterial(style.color);
+        mesh.material = material;
+        mesh.userData.structure = id;
+        this.scene.add(mesh);
+        this.structures.set(id, {
+          id,
+          mesh,
+          material,
+          baseOpacity: style.context ? this.contextOpacity : 1,
+          context: style.context === true,
+        });
+      }
+      this.prepareDeformables();
+      for (const entry of this.structures.values()) {
+        if (!this.deformables.some((deformable) => deformable.mesh === entry.mesh)) {
+          entry.mesh.geometry.computeBoundsTree();
+          entry.mesh.raycast = acceleratedRaycast;
+        }
+      }
+      this.ready = true;
+      if (this.current) this.apply(this.current);
+      this.dirty = true;
+      this.callbacks.onReady();
+    } catch (error) {
+      this.callbacks.onError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Works out, once, which vertices can ever be pushed, and the indentation to remember. */
+  private prepareDeformables(): void {
+    const warp = this.procedure.warp;
+    const envelope = warp.envelope.map(toViewerLine);
+    const reach = warp.influenceMm * MM;
+    const box = new THREE.Box3();
+    for (const line of envelope) for (const p of line.points) box.expandByPoint(new THREE.Vector3(p[0], p[1], p[2]));
+    box.expandByScalar(reach);
+    const remembered = toViewerLine(warp.remembered);
+    const add = (id: Id, mode: Deformable['mode'], index: number) => {
+      const entry = this.structures.get(id);
+      if (!entry) return;
+      const attribute = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const live = attribute.array as Float32Array;
+      const rest = live.slice();
+      const subset: number[] = [];
+      const p = new THREE.Vector3();
+      for (let i = 0; i < rest.length / 3; i++) {
+        p.set(rest[i * 3]!, rest[i * 3 + 1]!, rest[i * 3 + 2]!);
+        if (!box.containsPoint(p)) continue;
+        const point: Vec3 = [p.x, p.y, p.z];
+        if (envelope.some((line) => closestOnPolyline(line.points, point).distance < reach)) subset.push(i);
+      }
+      const deformable: Deformable = {
+        mesh: entry.mesh,
+        rest,
+        subset: Uint32Array.from(subset),
+        remembered: rest.slice(),
+        live,
+        mode,
+        index,
+        residual: warp.residual[id] ?? 0,
+      };
+      this.displace(deformable, remembered, deformable.remembered);
+      this.deformables.push(deformable);
+    };
+    warp.radial.forEach((entry, index) => add(entry.structure, 'radial', index));
+    warp.directional.forEach((entry, index) => add(entry.structure, 'directional', index));
+  }
+
+  private displace(deformable: Deformable, vessel: Centerline, out: Float32Array): void {
+    const warp = this.procedure.warp;
+    if (deformable.mode === 'radial') {
+      const axis = toViewerLine(warp.radial[deformable.index]!.axis);
+      radialWarp(
+        deformable.rest,
+        out,
+        offsetVessel(vessel, axis, warp.offsetMm * MM, 6 * MM),
+        { clearance: warp.clearanceMm * MM, reach: warp.reach },
+        deformable.subset,
+      );
+    } else {
+      const spec = warp.directional[deformable.index]!;
+      directionalPush(
+        deformable.rest,
+        out,
+        vessel,
+        {
+          direction: spec.direction,
+          axis: toViewerLine(spec.axis),
+          clearance: warp.clearanceMm * MM,
+          spread: spec.spread,
+          follow: spec.follow,
+        },
+        deformable.subset,
+      );
+    }
+  }
+
+  // ── Applying a scene ───────────────────────────────────────────────────────────────────
+
+  private apply(state: SceneState<Id>): void {
+    for (const vessel of this.vessels) {
+      const line = vessel.def.shape(state);
+      const opacity = vessel.def.opacity(state);
+      vessel.mesh.visible = line !== null && opacity > 0.01 && !this.hidden.has(vessel.def.structure);
+      if (line && (vessel.def.dynamic || !vessel.built)) {
+        vessel.tube.update(toViewerLine(line));
+        vessel.built = true;
+      }
+      for (const material of [vessel.wall, vessel.lumen]) {
+        material.opacity = opacity;
+        material.transparent = opacity < 0.995;
+        material.depthWrite = opacity >= 0.5;
+      }
+    }
+    for (const marker of this.markers) {
+      const amount = marker.def.structure && this.hidden.has(marker.def.structure) ? 0 : marker.def.amount(state);
+      marker.group.visible = amount > 0.01;
+      marker.group.scale.setScalar(0.6 + 0.4 * amount);
+      for (const material of marker.materials) material.opacity = amount;
+    }
+    this.applyWarp(state);
+    this.applyMaterials(state);
+  }
+
+  private applyWarp(state: SceneState<Id>): void {
+    const warp = this.procedure.warp;
+    const strength = warp.strength(state);
+    const residualStrength = warp.residualStrength(state);
+    const grow = state.extra.grow ?? 1;
+    const key = `${state.motion.toFixed(4)}|${strength.toFixed(3)}|${residualStrength.toFixed(3)}|${grow.toFixed(4)}`;
+    if (key === this.lastWarpKey) return;
+    this.lastWarpKey = key;
+    const source = strength > 0.001 ? warp.vessel(state) : null;
+    const vessel = source ? toViewerLine(source) : null;
+    for (const deformable of this.deformables) {
+      const { rest, live, subset } = deformable;
+      if (!vessel) {
+        for (const index of subset) {
+          live[index * 3] = rest[index * 3]!;
+          live[index * 3 + 1] = rest[index * 3 + 1]!;
+          live[index * 3 + 2] = rest[index * 3 + 2]!;
+        }
+      } else {
+        this.displace(deformable, vessel, live);
+        if (deformable.residual * residualStrength > 0) {
+          withResidual(rest, live, deformable.remembered, deformable.residual * residualStrength, live, subset);
+        }
+        if (strength < 0.999) {
+          for (const index of subset) {
+            for (let axis = 0; axis < 3; axis++) {
+              const i = index * 3 + axis;
+              live[i] = rest[i]! + (live[i]! - rest[i]!) * strength;
+            }
+          }
+        }
+      }
+      const geometry = deformable.mesh.geometry;
+      geometry.getAttribute('position').needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+    }
+  }
+
+  private applyMaterials(state: SceneState<Id>): void {
+    const tint = new THREE.Color();
+    // A highlighted structure glows in its own colour, so its hue (blue = to the lungs,
+    // red = to the body) is never altered; hovering adds the accent colour on top.
+    const emissiveFor = (id: Id, own: THREE.Color): THREE.Color => {
+      tint.copy(own).multiplyScalar(0.3 * (state.highlight[id] ?? 0));
+      if (this.hovered === id) tint.lerp(this.hoverColor, 0.38);
+      return tint;
+    };
+    for (const entry of this.structures.values()) {
+      const opacity = (state.opacity[entry.id] ?? 1) * entry.baseOpacity;
+      const visible = opacity > 0.02 && !this.hidden.has(entry.id);
+      entry.mesh.visible = visible;
+      entry.material.opacity = opacity;
+      entry.material.transparent = opacity < 0.995;
+      entry.material.depthWrite = opacity >= 0.6;
+      entry.mesh.renderOrder = opacity < 0.995 ? 2 : 0;
+      entry.material.emissive.copy(emissiveFor(entry.id, entry.material.color));
+    }
+    for (const vessel of this.vessels) {
+      const id = vessel.def.structure;
+      tint.copy(vessel.wall.color).multiplyScalar(0.3 * (state.highlight[id] ?? 0));
+      if (this.hovered === id) tint.lerp(this.hoverColor, 0.38);
+      vessel.wall.emissive.copy(tint);
+    }
+  }
+
+  // ── Picking ────────────────────────────────────────────────────────────────────────────
+
+  private pick(clientX: number, clientY: number): Id | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const targets: THREE.Object3D[] = [];
+    for (const entry of this.structures.values()) if (entry.mesh.visible) targets.push(entry.mesh);
+    for (const vessel of this.vessels) if (vessel.mesh.visible) targets.push(vessel.mesh);
+    const hits = this.raycaster.intersectObjects(targets, false);
+    let fallback: Id | null = null;
+    for (const hit of hits) {
+      const mesh = hit.object as THREE.Mesh;
+      let id: Id;
+      let opacity: number;
+      const vessel = this.vessels.find((entry) => entry.mesh === mesh);
+      if (vessel) {
+        id = vessel.def.structure;
+        opacity = vessel.wall.opacity;
+      } else {
+        id = mesh.userData.structure as Id;
+        opacity = (mesh.material as THREE.MeshStandardMaterial).opacity;
+      }
+      // See-through layers do not block what is behind them.
+      if (opacity >= 0.5) return id;
+      fallback ??= id;
+    }
+    return fallback;
+  }
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerType === 'touch') return;
+    this.pointer = { x: event.clientX, y: event.clientY };
+  };
+
+  private readonly onPointerLeave = (): void => {
+    this.pointer = null;
+    if (this.hovered !== null) {
+      this.setHovered(null);
+      this.callbacks.onHover(null);
+    }
+  };
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    this.pointerDown = { x: event.clientX, y: event.clientY };
+  };
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    const down = this.pointerDown;
+    this.pointerDown = null;
+    if (!down || !this.ready) return;
+    const slop = event.pointerType === 'touch' ? 12 : 5;
+    if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > slop) return;
+    const id = this.hoverEnabled ? this.pick(event.clientX, event.clientY) : null;
+    this.callbacks.onPick(id ? { id, x: event.clientX, y: event.clientY } : null);
+    if (event.pointerType === 'touch') this.setHovered(id);
+  };
+
+  private updateHover(): void {
+    if (!this.pointer || !this.hoverEnabled || !this.ready || this.pointerDown) return;
+    const { x, y } = this.pointer;
+    this.pointer = null;
+    const id = this.pick(x, y);
+    this.setHovered(id);
+    this.callbacks.onHover(id ? { id, x, y } : null);
+  }
+
+  // ── Frame loop ─────────────────────────────────────────────────────────────────────────
+
+  private resize(): void {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(width, height);
+    this.camera.aspect = width / height;
+    // Keep the whole model in view on tall, narrow screens.
+    this.camera.fov = width / height < 0.8 ? 40 : 28;
+    this.camera.updateProjectionMatrix();
+    this.dirty = true;
+  }
+
+  private reportOrientation(): void {
+    const direction = new THREE.Vector3();
+    this.camera.getWorldDirection(direction);
+    const ax = Math.abs(direction.x);
+    const ay = Math.abs(direction.y);
+    const az = Math.abs(direction.z);
+    let from: Orientation['from'];
+    if (ay > ax && ay > az) from = direction.y < 0 ? 'above' : 'below';
+    else if (az >= ax) from = direction.z < 0 ? 'the front' : 'behind';
+    else from = direction.x < 0 ? 'the left side' : 'the right side';
+    // Screen-right in world space; the patient's left is world +x.
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const patientLeft: Orientation['patientLeft'] =
+      Math.abs(right.x) < 0.35 ? null : right.x > 0 ? 'screen-right' : 'screen-left';
+    const key = `${from}|${patientLeft}`;
+    if (key !== this.lastOrientation) {
+      this.lastOrientation = key;
+      this.callbacks.onOrientation({ from, patientLeft });
+    }
+  }
+
+  private readonly tick = (): void => {
+    if (this.disposed) return;
+    this.frame = requestAnimationFrame(this.tick);
+    this.timer.update();
+    const moved = this.controls.update(this.timer.getDelta());
+    this.updateHover();
+    if (moved) this.reportOrientation();
+    if (moved || this.dirty) {
+      this.dirty = false;
+      this.renderer.render(this.scene, this.camera);
+      this.updateLabels();
+    }
+  };
+}

@@ -1,0 +1,2 @@
+# Built 3D models are binary: never convert line endings in them.
+*.glb binary

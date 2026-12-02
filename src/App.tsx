@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { paSling } from './procedures/pa-sling/procedure.ts';
+import { PALETTE, STRUCTURES, type StructureId } from './regions/thorax/structures.ts';
+import { set, store, useApp } from './state/store.ts';
+import { isDevOverlay, parseRoute, readStepFromUrl, writeStepToUrl } from './state/urlSync.ts';
+import { AboutSources } from './ui/AboutSources.tsx';
+import { Controls } from './ui/Controls.tsx';
+import { HoverCard } from './ui/HoverCard.tsx';
+import { Logo } from './ui/Logo.tsx';
+import { OrientationChip } from './ui/OrientationChip.tsx';
+import { StepPanel } from './ui/StepPanel.tsx';
+import { Timeline } from './ui/Timeline.tsx';
+import { Viewer } from './viewer/engine/Viewer.ts';
+import { Player } from './viewer/timeline/player.ts';
+
+const procedure = paSling;
+const LAST_STEP = procedure.steps.length - 1;
+/** Pause on each step while playing, long enough to read it. */
+const dwellFor = (step: number): number => {
+  const words = procedure.steps[step]!.body.join(' ').split(/\s+/).length;
+  return Math.max(4000, words * 330);
+};
+const prefersReducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The walkthrough page for one procedure.  Mounted by `Site.tsx` for `#/<procedure id>/<step>`. */
+export function App() {
+  const container = useRef<HTMLDivElement>(null);
+  const viewer = useRef<Viewer<StructureId> | null>(null);
+  const ready = useApp((state) => state.ready);
+  const error = useApp((state) => state.error);
+  const progress = useApp((state) => state.progress);
+  const panel = useApp((state) => state.panel);
+
+  const player = useMemo(
+    () =>
+      new Player(
+        () => store.getState().u,
+        (u) => set({ u }),
+        (step) => procedure.steps[step]!.duration,
+        prefersReducedMotion,
+      ),
+    [],
+  );
+
+  const goTo = useCallback(
+    (target: number, keepPlaying = false) => {
+      const step = Math.min(LAST_STEP, Math.max(0, target));
+      // Moving to another step hands the camera back to the walkthrough.
+      set({ step, pinned: null, hover: null, userCamera: false, playing: keepPlaying && step < LAST_STEP });
+      // Do not leave the About panel covering a step the reader has just moved to.
+      if (store.getState().panel === 'about') set({ panel: 'none' });
+      viewer.current?.resetCamera();
+      writeStepToUrl(procedure.id, step);
+      void player.goTo(step).then((arrived) => {
+        if (!arrived || !store.getState().playing) return;
+        if (step >= LAST_STEP) set({ playing: false });
+        else player.wait(dwellFor(step), () => store.getState().playing && goTo(step + 1, true));
+      });
+    },
+    [player],
+  );
+
+  const togglePlay = useCallback(() => {
+    const { playing, step } = store.getState();
+    if (playing) {
+      player.stop();
+      set({ playing: false, u: store.getState().step });
+      return;
+    }
+    set({ playing: true });
+    goTo(step >= LAST_STEP ? 0 : step + 1, true);
+  }, [goTo, player]);
+
+  const scrub = useCallback(
+    (u: number) => {
+      player.stop();
+      const step = Math.round(u);
+      set({ u, step, playing: false, pinned: null, userCamera: false });
+      viewer.current?.resetCamera();
+      writeStepToUrl(procedure.id, step);
+    },
+    [player],
+  );
+
+  // Create the engine once.
+  useEffect(() => {
+    if (!container.current) return;
+    const initial = readStepFromUrl(procedure.id, procedure.steps.length);
+    // The store outlives this page (the reader can go home and come back): start clean.
+    set({
+      step: initial,
+      u: initial,
+      playing: false,
+      hidden: [],
+      hover: null,
+      pinned: null,
+      userCamera: false,
+      orientation: null,
+      ready: false,
+      progress: 0,
+      error: null,
+      panel: 'none',
+    });
+    const styles = Object.fromEntries(
+      Object.values(STRUCTURES).map((info) => [info.id, { color: info.color, context: info.context }]),
+    ) as Record<StructureId, { color: string; context?: boolean }>;
+    const instance = new Viewer<StructureId>(
+      container.current,
+      procedure,
+      styles,
+      PALETTE,
+      {
+        onHover: (hit) => !store.getState().pinned && set({ hover: hit }),
+        onPick: (hit) => set({ pinned: hit, hover: null }),
+        onUserCamera: () => set({ userCamera: true }),
+        onOrientation: (orientation) => set({ orientation }),
+        onProgress: (fraction) => set({ progress: fraction }),
+        onReady: () => set({ ready: true }),
+        onError: (message) => set({ error: message }),
+      },
+      { showReference: isDevOverlay() },
+    );
+    viewer.current = instance;
+    if (import.meta.env.DEV) Object.assign(window, { __atlas: { viewer: instance, store, procedure } });
+    // The document itself follows the theme through state/theme.ts.  Faint structures need
+    // to be fainter on a dark stage, where they glow.
+    const applyTheme = (theme: 'dark' | 'light') => instance.setContextOpacity(theme === 'dark' ? 0.13 : 0.24);
+    applyTheme(store.getState().theme);
+    instance.setScene(procedure.evaluate(initial), 'snap');
+    const unsubscribe = store.subscribe((state, previous) => {
+      if (state.u !== previous.u) instance.setScene(procedure.evaluate(state.u));
+      if (state.hoverEnabled !== previous.hoverEnabled) instance.setHoverEnabled(state.hoverEnabled);
+      if (state.hidden !== previous.hidden) instance.setHidden(state.hidden as StructureId[]);
+      if (state.theme !== previous.theme) applyTheme(state.theme);
+    });
+    // A step link typed or pasted into the address.  Leaving for another page is Site's job:
+    // reacting to it here would rewrite the address back to this procedure.
+    const onHashChange = () => {
+      if (parseRoute(window.location.hash, [procedure.id]).page !== 'procedure') return;
+      goTo(readStepFromUrl(procedure.id, procedure.steps.length));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      unsubscribe();
+      player.stop();
+      instance.dispose();
+      viewer.current = null;
+    };
+  }, [goTo, player]);
+
+  // Keyboard: arrows step, space plays, Escape closes whatever is open.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(target.tagName) && event.key !== 'Escape') return;
+      if (event.key === 'ArrowRight') goTo(store.getState().step + 1);
+      else if (event.key === 'ArrowLeft') goTo(store.getState().step - 1);
+      else if (event.key === ' ') {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key === 'Escape') set({ pinned: null, panel: 'none' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [goTo, togglePlay]);
+
+  return (
+    <div className="app">
+      <div className="stage" ref={container} />
+      <div className="vignette" aria-hidden="true" />
+
+      <div className="left-column">
+        <a className="card brand" href="#/" title="All procedures">
+          <Logo />
+          <span className="brand-name">Surgery Simulations</span>
+        </a>
+        <header className="card title-card">
+          <h1>{procedure.title}</h1>
+          <button type="button" className="badge" onClick={() => set({ panel: 'about' })} title={procedure.review.note}>
+            <span className="badge-dot" aria-hidden="true" />
+            Not yet reviewed by a clinician
+          </button>
+        </header>
+        <StepPanel procedure={procedure} />
+      </div>
+      <Controls
+        onView={(direction) => viewer.current?.lookFrom(direction)}
+        onResetView={() => {
+          set({ userCamera: false });
+          viewer.current?.resetCamera();
+        }}
+        onFocusStructure={(id) => viewer.current?.setHovered(id as StructureId | null)}
+      />
+      <Timeline procedure={procedure} onGoTo={goTo} onTogglePlay={togglePlay} onScrub={scrub} />
+      <OrientationChip />
+      <HoverCard />
+
+      <footer className="footer">
+        <button type="button" className="about-button" onClick={() => set({ panel: 'about' })}>
+          About &amp; sources
+        </button>
+      </footer>
+
+      {panel === 'about' && <AboutSources procedure={procedure} />}
+
+      {!ready && !error && (
+        <div className="loading" role="status">
+          <div className="loading-bar">
+            <div style={{ width: `${Math.round(progress * 100)}%` }} />
+          </div>
+          <p>Loading the 3D model…</p>
+        </div>
+      )}
+      {error && (
+        <div className="loading" role="alert">
+          <p>The 3D model could not be loaded.</p>
+          <p className="quiet">{error}</p>
+        </div>
+      )}
+    </div>
+  );
+}
